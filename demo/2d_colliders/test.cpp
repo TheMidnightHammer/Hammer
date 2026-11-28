@@ -58,8 +58,8 @@ int main() {
     HammerMesh* meshA = new HammerMesh(Engine, mainPipeline, mainTexture, getVertices(), localIndices);
     HammerMesh* meshB = new HammerMesh(Engine, mainPipeline, mainTexture, getVertices(), localIndices);
 
-    meshA->position = glm::vec3(squareA.GetCenter().x, squareA.GetCenter().y, 0.0f);
-    meshB->position = glm::vec3(squareB.GetCenter().x, squareB.GetCenter().y, 0.0f);
+    meshA->position = glm::vec3(squareA.getCenter().x, squareA.getCenter().y, 0.0f);
+    meshB->position = glm::vec3(squareB.getCenter().x, squareB.getCenter().y, 0.0f);
 
     Engine->meshes.push_back(meshA);
     Engine->meshes.push_back(meshB);
@@ -80,8 +80,8 @@ int main() {
         if (glfwGetKey(Engine->window, GLFW_KEY_A) == GLFW_PRESS) { squareB.x -= 0.1f; }
         if (glfwGetKey(Engine->window, GLFW_KEY_D) == GLFW_PRESS) { squareB.x += 0.1f; }
 
-        meshA->position = glm::vec3(squareA.GetCenter().x, squareA.GetCenter().y, 0.0f);
-        meshB->position = glm::vec3(squareB.GetCenter().x, squareB.GetCenter().y, 0.0f);
+        meshA->position = glm::vec3(squareA.getCenter().x, squareA.getCenter().y, 0.0f);
+        meshB->position = glm::vec3(squareB.getCenter().x, squareB.getCenter().y, 0.0f);
 
         bool colliding = squareA.HammerRectCollideSquareF(squareB);
 

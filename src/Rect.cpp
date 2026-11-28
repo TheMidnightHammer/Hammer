@@ -272,7 +272,7 @@ bool HammerRectCubeF::HammerRectCollideRotatedCubeF(const HammerRectCubeF& rect)
 HammerRectSquare::HammerRectSquare(int X, int Y, int W, int H, float Angle)
     : x(X), y(Y), w(W), h(H), rotation(Angle) {}
 
-HammerVec2 HammerRectSquare::GetCenter() const {
+HammerVec2 HammerRectSquare::getCenter() const {
     return HammerVec2((float)x + (float)w / 2.0f, (float)y + (float)h / 2.0f);
 }
 
@@ -331,12 +331,12 @@ bool HammerRectSquare::HammerRectCollideRotatedSquare(const HammerRectSquare& re
 HammerRectSquareF::HammerRectSquareF(float X, float Y, float W, float H, float Angle)
     : x(X), y(Y), w(W), h(H), rotation(Angle) {}
 
-HammerVec2 HammerRectSquareF::GetCenter() const {
+HammerVec2 HammerRectSquareF::getCenter() const {
     return HammerVec2(x + w / 2.0f, y + h / 2.0f);
 }
 
 void HammerRectSquareF::GetCorners(HammerVec2 corners[4]) const {
-    HammerVec2 center = GetCenter();
+    HammerVec2 center = getCenter();
     float hw = w / 2.0f;
     float hh = h / 2.0f;
 
@@ -407,7 +407,7 @@ HammerRectOBBF::HammerRectOBBF(float CX, float CY, float HalfW, float HalfH, flo
     : cx(CX), cy(CY), halfW(HalfW), halfH(HalfH), rotation(Rotation) {}
 
 HammerRectOBBF::HammerRectOBBF(const HammerRectSquareF& rect) {
-    HammerVec2 center = rect.GetCenter();
+    HammerVec2 center = rect.getCenter();
     this->cx = center.x;
     this->cy = center.y;
     this->halfW = rect.w / 2.0f;
@@ -494,7 +494,7 @@ bool HammerRectCircleF::HammerRectCollideRotatedSquareF(const HammerRectSquareF&
         return HammerRectCollideSquareF(rect);
     }
 
-    HammerVec2 center = rect.GetCenter();
+    HammerVec2 center = rect.getCenter();
     
     // Transform circle center into rect's unrotated local space
     float dx = this->x - center.x;

@@ -101,7 +101,7 @@ public:
     bool HammerRectCollideRotatedSquare(const HammerRectSquare& rect) const;
     int HammerRectCollideFaceSquare(const HammerRectSquare& rect) const;
 
-    HammerVec2 GetCenter() const;
+    HammerVec2 getCenter() const;
     void GetCorners(HammerVec2 corners[4]) const;
 };
 
@@ -122,7 +122,7 @@ public:
     bool HammerRectCollideRotatedSquareF(const HammerRectSquareF& rect) const;
     int HammerRectCollideFaceSquareF(const HammerRectSquareF& rect) const;
 
-    HammerVec2 GetCenter() const;
+    HammerVec2 getCenter() const;
     void GetCorners(HammerVec2 corners[4]) const;
 };
 
