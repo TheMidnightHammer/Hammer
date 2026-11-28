@@ -60,6 +60,7 @@ int main() {
         .cameraSpeed = 1.0f,
         .renderDistance = 16.0f,
         .stagingBufferSize = 1024*1024*16,
+        .FPSTarget = 60.0f,
     };
 
     Hammer* Engine = new Hammer(info);
@@ -84,6 +85,8 @@ int main() {
     Engine->drawPassStart();
     while (!glfwWindowShouldClose(Engine->window)) {
         Engine->updateFrameTimeStart();
+
+        Engine->sleepForTargetFrameRate();
 
         float time = static_cast<float>(glfwGetTime());
 

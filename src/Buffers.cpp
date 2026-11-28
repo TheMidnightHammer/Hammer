@@ -12,8 +12,41 @@
 #include <cstdint>
 
 void Hammer::setMaxBufferSize(VkDeviceSize size) {
+    if (size == 0) {
+        throw std::runtime_error("setMaxBufferSize: size must be greater than 0");
+    }
+
+    // tear down any already-allocated reusable staging buffers so they can be
+    // recreated with the new capacity (no-op before Vulkan init)
+    if (stagingBuffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device, stagingBuffer, nullptr);
+        stagingBuffer = VK_NULL_HANDLE;
+    }
+    if (stagingBufferMemory != VK_NULL_HANDLE) {
+        vkFreeMemory(device, stagingBufferMemory, nullptr);
+        stagingBufferMemory = VK_NULL_HANDLE;
+    }
+    if (stagingBuffer2 != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device, stagingBuffer2, nullptr);
+        stagingBuffer2 = VK_NULL_HANDLE;
+    }
+    if (stagingBuffer2Memory != VK_NULL_HANDLE) {
+        vkFreeMemory(device, stagingBuffer2Memory, nullptr);
+        stagingBuffer2Memory = VK_NULL_HANDLE;
+    }
+
     stagingBufferSize = size;
     stagingBuffer2Size = size;
+
+    if (device != VK_NULL_HANDLE) {
+        createStagingBuffer();
+    }
+
+    for (HammerMesh* mesh : meshes) {
+        if (mesh) {
+            mesh->syncVertexIndexBuffers();
+        }
+    }
 }
 
 

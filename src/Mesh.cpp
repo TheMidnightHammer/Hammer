@@ -81,13 +81,16 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
 
 
 void HammerMesh::syncVertexIndexBuffers() {
-    VkDeviceSize newVertexSize = this->vertexData.size(); //sizeof(Vertex) * newVertexData.size();
-    VkDeviceSize newIndexSize = this->indexData.size(); //sizeof(uint32_t) * newIndexData.size();
+    size_t newVertexCount = this->vertexData.size();
+    size_t newIndexCount = this->indexData.size();
 
-    VkDeviceSize oldVertexSize = oldIndexDataSize;
-    VkDeviceSize oldIndexSize = oldIndexDataSize;
+    size_t oldVertexCount = static_cast<size_t>(oldVertexDataSize);
+    size_t oldIndexCount = static_cast<size_t>(oldIndexDataSize);
 
-    if(newVertexSize >= oldVertexSize || newIndexSize >= oldIndexSize) {
+    VkDeviceSize newVertexSize = static_cast<VkDeviceSize>(newVertexCount * sizeof(Vertex));
+    VkDeviceSize newIndexSize = static_cast<VkDeviceSize>(newIndexCount * sizeof(uint32_t));
+
+    if (newVertexCount >= oldVertexCount || newIndexCount >= oldIndexCount) {
         std::cerr << "WARNING: Hammer must recreate recreate buffers to fit buffer data update, this may cause performance spikes !!!\n";
 
 

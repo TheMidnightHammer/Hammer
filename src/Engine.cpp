@@ -71,9 +71,9 @@ void Hammer::cleanup() {
 
     if (stagingBuffer2 != VK_NULL_HANDLE) {
         vkDestroyBuffer(device, stagingBuffer2, nullptr);
-        stagingBuffer = VK_NULL_HANDLE;
+        stagingBuffer2 = VK_NULL_HANDLE;
     }
-    if (&vkBindBufferMemory2 != VK_NULL_HANDLE) {
+    if (stagingBuffer2Memory != VK_NULL_HANDLE) {
         vkFreeMemory(device, stagingBuffer2Memory, nullptr);
         stagingBuffer2Memory = VK_NULL_HANDLE;
     }

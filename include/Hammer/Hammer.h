@@ -79,6 +79,7 @@ public:
     float cameraSpeed = 1.0f;
     float renderDistance = 512.0f;
     VkDeviceSize stagingBufferSize = 1024*1024*16; // 16 mb
+    float FPSTarget = 60.0f;
 };
 
 struct UniformBufferObject {
@@ -441,6 +442,7 @@ public:
         this->cameraSpeed = info.cameraSpeed;
         this->renderDistance = info.renderDistance;
         this->setMaxBufferSize(info.stagingBufferSize); // 16 mb of staging size
+        this->setFPSTarget(info.FPSTarget);
     }
 
     uint32_t windowWidth;
@@ -475,21 +477,29 @@ public:
 
     float cameraFallSpeed = 0.01; // how fast the camera falls in gravaty enabled.
 
+    // Frame rate funcs/vars
     int FPS = 0;
+    void setFPSTarget(float nextFPSTarget);
+    void setFrameMSTarget(float nextFrameMSTarget);
+    void sleepForTargetFrameRate(); // note this will fuck everything up when/if i add any multithreading
+    float getFPSTarget();
+    float getFrameMSTarget();
 
+    // init functions
     void InitImgui();
+    void initWindow(); // GLFW window init
+    void initVulkan(); // vulkan init
 
+    // rendering functions
+    void drawPassStart();
     void addMeshRenderer(HammerMesh* mesh);
+    void drawPassEnd();
+    void drawFrame(); // function to call a new frame
+    void updateFrameTimeStart();
+    void removeMeshRenderer(int index);
+
 
     void cleanup(); // engine clean up.
-
-    void drawPassStart();
-
-    void drawPassEnd();
-
-    void initWindow(); // GLFW window init
-
-    void initVulkan(); // vulkan init
 
     void updateCameraDefaultGravety3D(bool fall);
 
@@ -499,12 +509,6 @@ public:
 
     void updateFrameTimeEnd();
 
-    void drawFrame(); // function to call a new frame
-
-    void updateFrameTimeStart();
-
-    void removeMeshRenderer(int index);
-
     HammerMesh* CreateTextQuad(HammerPipeline* pPipeline, HammerTexture* textTexture, float x, float y, float width, float height);
     HammerMesh* CreateTextQuad(HammerPipeline* pPipeline, HammerCustomTexture* textTexture, float x, float y, float width, float height);
 
@@ -512,6 +516,8 @@ public:
 
 
 
+
+    // functions which the users should not call
 
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory);
 
@@ -583,6 +589,10 @@ public:
     VkDeviceSize stagingBuffer2Size = 0;
 
 private:
+
+    float FPSTarget = 0.0f;
+    float frameTargetMS = 0.0f;
+
     bool isFullscreen = false;
 
     bool useImGui = false;

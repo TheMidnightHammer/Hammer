@@ -32,6 +32,8 @@ void Hammer::initWindow() {
     }
     
     // glfwMakeContextCurrent(window) this is a opengl command and i was calling this in vulkan, yikks
+
+    //setFPSTarget(FPSTarget);
 }
 
 void Hammer::framebufferResizeCallback(GLFWwindow* window, int width, int height) {

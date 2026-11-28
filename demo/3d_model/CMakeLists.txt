@@ -28,6 +28,7 @@ set(SOURCE_FILES
     ../../src/Camera.cpp
     ../../src/Rect.cpp
     ../../src/Buffers.cpp
+    ../../src/FrameRate.cpp
     ../../src/Pipeline.cpp
     ../../src/SSBO.cpp
     ../../src/AsyncLogger.cpp

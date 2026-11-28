@@ -24,6 +24,7 @@ int main() {
         .cameraSpeed = 1.0f,
         .renderDistance = 16.0f,
         .stagingBufferSize = 1024*1024*16,
+        .FPSTarget = 120.0f,
     };
 
     Hammer* Engine = new Hammer(info);
@@ -89,7 +90,10 @@ int main() {
         
         Engine->drawFrame();
 
+
         Engine->updateFrameTimeEnd();
+        Engine->sleepForTargetFrameRate();
+        
     }
     Engine->drawPassEnd();
     
