@@ -14,17 +14,17 @@ uint32_t HammerMesh::getIndexCount() {
 
 void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFrame) {
     if(this->draw){
-        if (pipeline == nullptr){
-            std::cerr << "WARNING: pipeline is NULL\n";
+        if (pPipeline == nullptr){
+            std::cerr << "WARNING: pPipeline is NULL\n";
             return;
         }
-        if (texture == nullptr){
-            std::cerr << "WARNING: texture is NULL\n";
+        if (pTexture == nullptr){
+            std::cerr << "WARNING: pTexture is NULL\n";
             return;
         }
 
-        if (currentFrame >= engine->getGlobalDescriptorSets().size() ||
-            engine->getGlobalDescriptorSets()[currentFrame] == VK_NULL_HANDLE) {
+        if (currentFrame >= pHammer->getGlobalDescriptorSets().size() ||
+            pHammer->getGlobalDescriptorSets()[currentFrame] == VK_NULL_HANDLE) {
             return;
         }
 
@@ -34,18 +34,18 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
         vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
         vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipelineLayout, 0, 1, &engine->getGlobalDescriptorSets()[currentFrame], 0, nullptr);
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->pipelineLayout, 0, 1, &pHammer->getGlobalDescriptorSets()[currentFrame], 0, nullptr);
 
-        if (texture != nullptr){ // this means there is no texture, mesh without texture
-            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipelineLayout, 1, 1, &texture->descriptorSet, 0, nullptr);
+        if (pTexture != nullptr){ // this means there is no pTexture, mesh without pTexture
+            vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->pipelineLayout, 1, 1, &pTexture->descriptorSet, 0, nullptr);
         }
 
-        if (pipeline->SSBO != nullptr && pipeline->SSBO->getDescriptorSet() != VK_NULL_HANDLE) {
-            VkDescriptorSet SSBODescriptorSet = pipeline->SSBO->getDescriptorSet(); // compiler was yapping too much
+        if (pPipeline->pSSBO != nullptr && pPipeline->pSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
+            VkDescriptorSet SSBODescriptorSet = pPipeline->pSSBO->getDescriptorSet(); // compiler was yapping too much
             vkCmdBindDescriptorSets(
                 commandBuffer,
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
-                pipeline->pipelineLayout,
+                pPipeline->pipelineLayout,
                 2,
                 1,
                 &SSBODescriptorSet,
@@ -68,7 +68,7 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
 
         vkCmdPushConstants(
             commandBuffer,
-            pipeline->pipelineLayout,
+            pPipeline->pipelineLayout,
             VK_SHADER_STAGE_VERTEX_BIT,
             0,
             sizeof(MeshPushConstants),
@@ -93,15 +93,15 @@ void HammerMesh::syncVertexIndexBuffers() {
 
         // Scary !!!
         // but we need speed, a lot of speed
-        //vkDeviceWaitIdle(engine->getDevice());
+        //vkDeviceWaitIdle(pHammer->getDevice());
 
         if (vertexBuffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(engine->getDevice(), vertexBuffer, nullptr);
-            vkFreeMemory(engine->getDevice(), vertexBufferMemory, nullptr);
+            vkDestroyBuffer(pHammer->getDevice(), vertexBuffer, nullptr);
+            vkFreeMemory(pHammer->getDevice(), vertexBufferMemory, nullptr);
         }
         if (indexBuffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(engine->getDevice(), indexBuffer, nullptr);
-            vkFreeMemory(engine->getDevice(), indexBufferMemory, nullptr);
+            vkDestroyBuffer(pHammer->getDevice(), indexBuffer, nullptr);
+            vkFreeMemory(pHammer->getDevice(), indexBufferMemory, nullptr);
         }
 
         this->indexCount = static_cast<uint32_t>(indexData.size());
@@ -120,34 +120,34 @@ void HammerMesh::syncVertexIndexBuffers() {
     }
 
     void* vData;
-    vkMapMemory(engine->getDevice(), engine->stagingBufferMemory, 0, newVertexSize, 0, &vData);
+    vkMapMemory(pHammer->getDevice(), pHammer->stagingBufferMemory, 0, newVertexSize, 0, &vData);
     memcpy(vData, vertexData.data(), (size_t)newVertexSize);
-    vkUnmapMemory(engine->getDevice(), engine->stagingBufferMemory);
+    vkUnmapMemory(pHammer->getDevice(), pHammer->stagingBufferMemory);
 
     void* iData;
-    vkMapMemory(engine->getDevice(), engine->stagingBuffer2Memory, 0, newIndexSize, 0, &iData);
+    vkMapMemory(pHammer->getDevice(), pHammer->stagingBuffer2Memory, 0, newIndexSize, 0, &iData);
     memcpy(iData, indexData.data(), (size_t)newIndexSize);
-    vkUnmapMemory(engine->getDevice(), engine->stagingBuffer2Memory);
+    vkUnmapMemory(pHammer->getDevice(), pHammer->stagingBuffer2Memory);
 
-    VkCommandBuffer commandBuffer = engine->beginSingleTimeCommands();
+    VkCommandBuffer commandBuffer = pHammer->beginSingleTimeCommands();
 
     VkBufferCopy vertexCopyRegion{};
     vertexCopyRegion.size = newVertexSize;
-    vkCmdCopyBuffer(commandBuffer, engine->stagingBuffer, vertexBuffer, 1, &vertexCopyRegion);
+    vkCmdCopyBuffer(commandBuffer, pHammer->stagingBuffer, vertexBuffer, 1, &vertexCopyRegion);
 
     VkBufferCopy indexCopyRegion{};
     indexCopyRegion.size = newIndexSize;
-    vkCmdCopyBuffer(commandBuffer, engine->stagingBuffer2, indexBuffer, 1, &indexCopyRegion);
+    vkCmdCopyBuffer(commandBuffer, pHammer->stagingBuffer2, indexBuffer, 1, &indexCopyRegion);
 
-    engine->endSingleTimeCommands(commandBuffer);
+    pHammer->endSingleTimeCommands(commandBuffer);
 
     // updated vertex/index size count
     oldIndexDataSize = this->indexData.size();
     oldVertexDataSize = this->vertexData.size();
 }
 
-HammerMesh::HammerMesh(Hammer* engine, HammerPipeline* pipeline, HammerTexture* texture, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
-                       : engine(engine), pipeline(pipeline), texture(texture) {
+HammerMesh::HammerMesh(Hammer* pHammer, HammerPipeline* pPipeline, HammerTexture* pTexture, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
+                       : pHammer(pHammer), pPipeline(pPipeline), pTexture(pTexture) {
 
     indexCount = static_cast<uint32_t>(indices.size());
 
@@ -171,16 +171,16 @@ HammerMesh::HammerMesh(Hammer* engine, HammerPipeline* pipeline, HammerTexture* 
 
 HammerMesh::~HammerMesh() {
     if (vertexBuffer != VK_NULL_HANDLE) {
-        vkDestroyBuffer(engine->getDevice(), vertexBuffer, nullptr);
+        vkDestroyBuffer(pHammer->getDevice(), vertexBuffer, nullptr);
     }
     if (vertexBufferMemory != VK_NULL_HANDLE) {
-        vkFreeMemory(engine->getDevice(), vertexBufferMemory, nullptr);
+        vkFreeMemory(pHammer->getDevice(), vertexBufferMemory, nullptr);
     }
     if (indexBuffer != VK_NULL_HANDLE) {
-        vkDestroyBuffer(engine->getDevice(), indexBuffer, nullptr);
+        vkDestroyBuffer(pHammer->getDevice(), indexBuffer, nullptr);
     }
     if (indexBufferMemory != VK_NULL_HANDLE) {
-        vkFreeMemory(engine->getDevice(), indexBufferMemory, nullptr);
+        vkFreeMemory(pHammer->getDevice(), indexBufferMemory, nullptr);
     }
 }
 
@@ -215,7 +215,7 @@ void HammerMesh::createVertexBuffer(const std::vector<Vertex>& vertices) {
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
 
-    engine->createBuffer(
+    pHammer->createBuffer(
         bufferSize,
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -224,11 +224,11 @@ void HammerMesh::createVertexBuffer(const std::vector<Vertex>& vertices) {
     );
 
     void* data;
-    vkMapMemory(engine->getDevice(), stagingBufferMemory, 0, bufferSize, 0, &data);
+    vkMapMemory(pHammer->getDevice(), stagingBufferMemory, 0, bufferSize, 0, &data);
     memcpy(data, vertices.data(), (size_t)bufferSize);
-    vkUnmapMemory(engine->getDevice(), stagingBufferMemory);
+    vkUnmapMemory(pHammer->getDevice(), stagingBufferMemory);
 
-    engine->createBuffer(
+    pHammer->createBuffer(
         bufferSize,
         VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -236,12 +236,12 @@ void HammerMesh::createVertexBuffer(const std::vector<Vertex>& vertices) {
         vertexBufferMemory
     );
 
-    engine->copyBuffer(stagingBuffer, vertexBuffer, bufferSize);
+    pHammer->copyBuffer(stagingBuffer, vertexBuffer, bufferSize);
 
-    vkQueueWaitIdle(engine->getGraphicsQueue());
+    vkQueueWaitIdle(pHammer->getGraphicsQueue());
 
-    vkDestroyBuffer(engine->getDevice(), stagingBuffer, nullptr);
-    vkFreeMemory(engine->getDevice(), stagingBufferMemory, nullptr);
+    vkDestroyBuffer(pHammer->getDevice(), stagingBuffer, nullptr);
+    vkFreeMemory(pHammer->getDevice(), stagingBufferMemory, nullptr);
 
     // updated vertex/index size count, do both because :D
     oldIndexDataSize = this->indexData.size();
@@ -281,7 +281,7 @@ void HammerMesh::createIndexBuffer(const std::vector<uint32_t>& indices) {
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
 
-    engine->createBuffer(
+    pHammer->createBuffer(
         bufferSize,
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -290,11 +290,11 @@ void HammerMesh::createIndexBuffer(const std::vector<uint32_t>& indices) {
     );
 
     void* data;
-    vkMapMemory(engine->getDevice(), stagingBufferMemory, 0, bufferSize, 0, &data);
+    vkMapMemory(pHammer->getDevice(), stagingBufferMemory, 0, bufferSize, 0, &data);
     memcpy(data, indices.data(), (size_t)bufferSize);
-    vkUnmapMemory(engine->getDevice(), stagingBufferMemory);
+    vkUnmapMemory(pHammer->getDevice(), stagingBufferMemory);
 
-    engine->createBuffer(
+    pHammer->createBuffer(
         bufferSize,
         VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
@@ -302,10 +302,10 @@ void HammerMesh::createIndexBuffer(const std::vector<uint32_t>& indices) {
         indexBufferMemory
     );
 
-    engine->copyBuffer(stagingBuffer, indexBuffer, bufferSize);
+    pHammer->copyBuffer(stagingBuffer, indexBuffer, bufferSize);
 
-    vkDestroyBuffer(engine->getDevice(), stagingBuffer, nullptr);
-    vkFreeMemory(engine->getDevice(), stagingBufferMemory, nullptr);
+    vkDestroyBuffer(pHammer->getDevice(), stagingBuffer, nullptr);
+    vkFreeMemory(pHammer->getDevice(), stagingBufferMemory, nullptr);
 
     // updated vertex/index size count, do both because :D
     oldIndexDataSize = this->indexData.size();

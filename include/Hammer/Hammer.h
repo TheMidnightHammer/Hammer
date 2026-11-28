@@ -32,6 +32,8 @@
 #include "../../lib/tiny_obj_loader.h"
 #include "../../lib/stb_truetype.h"
 
+// do not use
+
 class HammerAsyncLogger {
 private:
     std::queue<std::string> logQueue;
@@ -135,7 +137,7 @@ enum class HammerTextureFilter {
 
 class HammerCustomTexture {
 public:
-    HammerCustomTexture(Hammer* Engine, unsigned char* bitmapData, uint32_t width, uint32_t height, HammerTextureFilter filter);
+    HammerCustomTexture(Hammer* pHammer, unsigned char* bitmapData, uint32_t width, uint32_t height, HammerTextureFilter filter);
     ~HammerCustomTexture();
 
     HammerCustomTexture(const HammerCustomTexture&) = delete;
@@ -149,7 +151,7 @@ private:
     VkImageView imageView = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
 
-    Hammer* engine;
+    Hammer* pHammer;
 
     void createTextureImage(unsigned char* pixels, uint32_t texWidth, uint32_t texHeight);
     void createTextureSampler(HammerTextureFilter filter);
@@ -167,9 +169,9 @@ constexpr int kPrintableAsciiCount = 95;
 
 class HammerFont {
 public:
-    HammerFont(Hammer* engine,const char* fontPath);
-    HammerCustomTexture* createTextPtr(Hammer* engine, const char* word, unsigned char index, const unsigned int l_h, const unsigned int b_w, const unsigned int b_h, HammerTextureFilter filter);
-    HammerCustomTexture* createFontAtlasPtr(Hammer* engine, unsigned char index, const unsigned int l_h, const unsigned int b_w, const unsigned int b_h, HammerTextureFilter filter);
+    HammerFont(Hammer* pHammer,const char* fontPath);
+    HammerCustomTexture* createTextPtr(Hammer* pHammer, const char* word, unsigned char index, const unsigned int l_h, const unsigned int b_w, const unsigned int b_h, HammerTextureFilter filter);
+    HammerCustomTexture* createFontAtlasPtr(Hammer* pHammer, unsigned char index, const unsigned int l_h, const unsigned int b_w, const unsigned int b_h, HammerTextureFilter filter);
 
     Char charCoor(int index, int totalChars, float xOffset, float yOffset, float charWidth, float charHeight, const char name);
 
@@ -286,7 +288,7 @@ private:
     stbtt_fontinfo* fonts = NULL;
     unsigned short fontSize = 0;
 
-    Hammer* engine;
+    Hammer* pHammer;
 };
 
 // Custom hash for Vertex
@@ -311,7 +313,7 @@ public:
 
 class HammerTexture {
 public:
-    HammerTexture(Hammer* engine, const std::string& path, HammerTextureFilter filter);
+    HammerTexture(Hammer* pHammer, const std::string& path, HammerTextureFilter filter);
     ~HammerTexture();
 
     HammerTexture(const HammerTexture&) = delete;
@@ -328,7 +330,7 @@ private:
     uint32_t mipLevels;
     VkImage textureImage;
 
-    Hammer* engine;
+    Hammer* pHammer;
 
     void createTextureImage(const std::string& path);
     void createTextureSampler(HammerTextureFilter filter);
@@ -337,9 +339,9 @@ private:
 
 class HammerMesh {
 public:
-    HammerMesh(Hammer* engine, 
-                HammerPipeline* pipeline, 
-                HammerTexture* texture, 
+    HammerMesh(Hammer* pHammer, 
+                HammerPipeline* pPipeline, 
+                HammerTexture* pTexture, 
                 const std::vector<Vertex>& vertices, 
                 const std::vector<uint32_t>& indices);
 
@@ -360,8 +362,8 @@ public:
 
     void bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFrame);
     
-    HammerPipeline* getPipeline() const { return pipeline; }
-    HammerTexture* getTexture() const { return texture; }
+    HammerPipeline* getPipeline() const { return pPipeline; }
+    HammerTexture* getTexture() const { return pTexture; }
     
     void syncVertexIndexBuffers();
 
@@ -375,10 +377,10 @@ private:
     VkBuffer stagingBuffer = VK_NULL_HANDLE;
     VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
 
-    Hammer* engine;
+    Hammer* pHammer;
 
-    HammerPipeline* pipeline;
-    HammerTexture* texture;
+    HammerPipeline* pPipeline;
+    HammerTexture* pTexture;
 
     VkDeviceSize oldIndexDataSize; // should be updated on *ANY* buffer operation
     VkDeviceSize oldVertexDataSize;
@@ -394,7 +396,7 @@ private:
 class HammerPipeline {
 public:
     HammerPipeline(
-        Hammer* engine, 
+        Hammer* pHammer, 
         const std::string& vertPath, 
         const std::string& fragPath,
         int renderTriangleMod,
@@ -420,10 +422,10 @@ public:
         int renderTriangleMod,
         bool triangleRender2SideMode);
 
-    Hammer* hammerEngine;
+    Hammer* pHammer;
     VkPipeline graphicsPipeline;
     VkPipelineLayout pipelineLayout;    
-    HammerSSBO* SSBO = nullptr;
+    HammerSSBO* pSSBO = nullptr;
 };
 
 
@@ -503,8 +505,8 @@ public:
 
     void removeMeshRenderer(int index);
 
-    HammerMesh* CreateTextQuad(HammerPipeline* pipeline, HammerTexture* textTexture, float x, float y, float width, float height);
-    HammerMesh* CreateTextQuad(HammerPipeline* pipeline, HammerCustomTexture* textTexture, float x, float y, float width, float height);
+    HammerMesh* CreateTextQuad(HammerPipeline* pPipeline, HammerTexture* textTexture, float x, float y, float width, float height);
+    HammerMesh* CreateTextQuad(HammerPipeline* pPipeline, HammerCustomTexture* textTexture, float x, float y, float width, float height);
 
     void setMaxBufferSize(VkDeviceSize size);
 
@@ -746,14 +748,14 @@ private:
 
 class HammerSSBO {
 private:
-    Hammer* engine;
+    Hammer* pHammer;
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory bufferMemory = VK_NULL_HANDLE;
     VkDeviceSize bufferSize;
     VkDescriptorSet SSBODescriptorSet = VK_NULL_HANDLE;
 
 public:
-    HammerSSBO(Hammer* engine, const void* data, VkDeviceSize size);
+    HammerSSBO(Hammer* pHammer, const void* data, VkDeviceSize size);
 
     ~HammerSSBO();
 

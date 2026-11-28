@@ -13,10 +13,10 @@
 
 
 HammerCustomTexture::HammerCustomTexture(Hammer* eng, unsigned char* bitmapData, uint32_t width, uint32_t height, HammerTextureFilter filter) 
-    : engine(eng) {
+    : pHammer(eng) {
     
     createTextureImage(bitmapData, width, height);
-    imageView = engine->createImageView(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    imageView = pHammer->createImageView(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT, 1);
     createTextureSampler(filter);
     
     allocateDescriptorSet(); 
@@ -27,10 +27,10 @@ HammerCustomTexture::HammerCustomTexture(Hammer* eng, unsigned char* bitmapData,
 }
 
 HammerCustomTexture::~HammerCustomTexture() {
-    vkDestroySampler(engine->getDevice(), sampler, nullptr);
-    vkDestroyImageView(engine->getDevice(), imageView, nullptr);
-    vkDestroyImage(engine->getDevice(), image, nullptr);
-    vkFreeMemory(engine->getDevice(), imageMemory, nullptr);
+    vkDestroySampler(pHammer->getDevice(), sampler, nullptr);
+    vkDestroyImageView(pHammer->getDevice(), imageView, nullptr);
+    vkDestroyImage(pHammer->getDevice(), image, nullptr);
+    vkFreeMemory(pHammer->getDevice(), imageMemory, nullptr);
 }
 
 void HammerCustomTexture::createTextureImage(unsigned char* pixels, uint32_t texWidth, uint32_t texHeight) {
@@ -46,43 +46,43 @@ void HammerCustomTexture::createTextureImage(unsigned char* pixels, uint32_t tex
 
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
-    engine->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
+    pHammer->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 
                         stagingBuffer, stagingBufferMemory);
 
     void* data;
-    vkMapMemory(engine->getDevice(), stagingBufferMemory, 0, imageSize, 0, &data);
+    vkMapMemory(pHammer->getDevice(), stagingBufferMemory, 0, imageSize, 0, &data);
     memcpy(data, rgbaPixels, static_cast<size_t>(imageSize));
-    vkUnmapMemory(engine->getDevice(), stagingBufferMemory);
+    vkUnmapMemory(pHammer->getDevice(), stagingBufferMemory);
 
     free(rgbaPixels);
 
-    engine->createImage(texWidth, texHeight, 1, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL, 
+    pHammer->createImage(texWidth, texHeight, 1, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL, 
                        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 
                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image, imageMemory);
 
-    engine->transitionImageLayout(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED, 
+    pHammer->transitionImageLayout(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED, 
                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);// change to mipLevels when font gets mip maps ig
-    engine->copyBufferToImage(stagingBuffer, image, static_cast<uint32_t>(texWidth), 
+    pHammer->copyBufferToImage(stagingBuffer, image, static_cast<uint32_t>(texWidth), 
                              static_cast<uint32_t>(texHeight));
-    engine->transitionImageLayout(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 
+    pHammer->transitionImageLayout(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 
                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 1); // change to mipLevels when font gets mip maps ig
 
-    vkQueueWaitIdle(engine->getGraphicsQueue());
+    vkQueueWaitIdle(pHammer->getGraphicsQueue());
 
-    vkDestroyBuffer(engine->getDevice(), stagingBuffer, nullptr);
-    vkFreeMemory(engine->getDevice(), stagingBufferMemory, nullptr);
+    vkDestroyBuffer(pHammer->getDevice(), stagingBuffer, nullptr);
+    vkFreeMemory(pHammer->getDevice(), stagingBufferMemory, nullptr);
 }
 
 void HammerCustomTexture::allocateDescriptorSet() {
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = engine->getDescriptorPool();
+    allocInfo.descriptorPool = pHammer->getDescriptorPool();
     allocInfo.descriptorSetCount = 1;
-    VkDescriptorSetLayout temp = engine->getTextureSetLayout();
+    VkDescriptorSetLayout temp = pHammer->getTextureSetLayout();
     allocInfo.pSetLayouts = &temp;
 
-    if (vkAllocateDescriptorSets(engine->getDevice(), &allocInfo, &descriptorSet) != VK_SUCCESS) {
+    if (vkAllocateDescriptorSets(pHammer->getDevice(), &allocInfo, &descriptorSet) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate texture descriptor set!");
     }
 
@@ -100,7 +100,7 @@ void HammerCustomTexture::allocateDescriptorSet() {
     descriptorWrite.descriptorCount = 1;
     descriptorWrite.pImageInfo = &imageInfo;
 
-    vkUpdateDescriptorSets(engine->getDevice(), 1, &descriptorWrite, 0, nullptr);
+    vkUpdateDescriptorSets(pHammer->getDevice(), 1, &descriptorWrite, 0, nullptr);
 }
 
 void HammerCustomTexture::createTextureSampler(HammerTextureFilter filter) {
@@ -125,7 +125,7 @@ void HammerCustomTexture::createTextureSampler(HammerTextureFilter filter) {
     samplerInfo.compareOp = VK_COMPARE_OP_ALWAYS;
     samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
 
-    if (vkCreateSampler(engine->getDevice(), &samplerInfo, nullptr, &sampler) != VK_SUCCESS) {
+    if (vkCreateSampler(pHammer->getDevice(), &samplerInfo, nullptr, &sampler) != VK_SUCCESS) {
         throw std::runtime_error("failed to create texture sampler!");
     }
 }
@@ -175,47 +175,47 @@ void HammerTexture::createTextureImage(const std::string& path) {
 
     VkBuffer stagingBuffer;
     VkDeviceMemory stagingBufferMemory;
-    engine->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
+    pHammer->createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 
                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 
                          stagingBuffer, stagingBufferMemory);
 
     void* data;
-    vkMapMemory(engine->getDevice(), stagingBufferMemory, 0, imageSize, 0, &data);
+    vkMapMemory(pHammer->getDevice(), stagingBufferMemory, 0, imageSize, 0, &data);
     memcpy(data, pixels, static_cast<size_t>(imageSize));
-    vkUnmapMemory(engine->getDevice(), stagingBufferMemory);
+    vkUnmapMemory(pHammer->getDevice(), stagingBufferMemory);
 
     stbi_image_free(pixels);
 
-    engine->createImage(texWidth, texHeight, mipLevels, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
+    pHammer->createImage(texWidth, texHeight, mipLevels, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | 
                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 
                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, image, imageMemory);
 
     // Transition all mip levels to TRANSFER_DST_OPTIMAL so copyBufferToImage and blitting work
-    engine->transitionImageLayout(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED, 
+    pHammer->transitionImageLayout(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_LAYOUT_UNDEFINED, 
                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mipLevels);
 
     // Copy base mip level data from staging buffer
-    engine->copyBufferToImage(stagingBuffer, image, static_cast<uint32_t>(texWidth), 
+    pHammer->copyBufferToImage(stagingBuffer, image, static_cast<uint32_t>(texWidth), 
                               static_cast<uint32_t>(texHeight));
 
     // Cleanup staging buffer
-    vkDestroyBuffer(engine->getDevice(), stagingBuffer, nullptr);
-    vkFreeMemory(engine->getDevice(), stagingBufferMemory, nullptr);
+    vkDestroyBuffer(pHammer->getDevice(), stagingBuffer, nullptr);
+    vkFreeMemory(pHammer->getDevice(), stagingBufferMemory, nullptr);
 
     // generateMipmaps transitions all levels step-by-step into SHADER_READ_ONLY_OPTIMAL
-    engine->generateMipmaps(image, VK_FORMAT_R8G8B8A8_SRGB, texWidth, texHeight, mipLevels);
+    pHammer->generateMipmaps(image, VK_FORMAT_R8G8B8A8_SRGB, texWidth, texHeight, mipLevels);
 }
 
 void HammerTexture::allocateDescriptorSet() {
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = engine->getDescriptorPool();
+    allocInfo.descriptorPool = pHammer->getDescriptorPool();
     allocInfo.descriptorSetCount = 1;
-    VkDescriptorSetLayout temp = engine->getTextureSetLayout();
+    VkDescriptorSetLayout temp = pHammer->getTextureSetLayout();
     allocInfo.pSetLayouts = &temp;
 
-    if (vkAllocateDescriptorSets(engine->getDevice(), &allocInfo, &descriptorSet) != VK_SUCCESS) {
+    if (vkAllocateDescriptorSets(pHammer->getDevice(), &allocInfo, &descriptorSet) != VK_SUCCESS) {
         throw std::runtime_error("failed to allocate texture descriptor set!");
     }
 
@@ -233,7 +233,7 @@ void HammerTexture::allocateDescriptorSet() {
     descriptorWrite.descriptorCount = 1;
     descriptorWrite.pImageInfo = &imageInfo;
 
-    vkUpdateDescriptorSets(engine->getDevice(), 1, &descriptorWrite, 0, nullptr);
+    vkUpdateDescriptorSets(pHammer->getDevice(), 1, &descriptorWrite, 0, nullptr);
 }
 
 void HammerTexture::createTextureSampler(HammerTextureFilter filter) {
@@ -255,7 +255,7 @@ void HammerTexture::createTextureSampler(HammerTextureFilter filter) {
     // Anisotropy (Optional, but looks much better) idk what i will do with this
 
     VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(engine->getPhysicalDevice(), &properties);
+    vkGetPhysicalDeviceProperties(pHammer->getPhysicalDevice(), &properties);
 
     samplerInfo.anisotropyEnable = VK_TRUE;
     samplerInfo.maxAnisotropy = properties.limits.maxSamplerAnisotropy;
@@ -269,16 +269,16 @@ void HammerTexture::createTextureSampler(HammerTextureFilter filter) {
     samplerInfo.maxLod = VK_LOD_CLAMP_NONE;
     samplerInfo.mipLodBias = 0.0f; // Optional
 
-    if (vkCreateSampler(engine->getDevice(), &samplerInfo, nullptr, &sampler) != VK_SUCCESS) {
+    if (vkCreateSampler(pHammer->getDevice(), &samplerInfo, nullptr, &sampler) != VK_SUCCESS) {
         throw std::runtime_error("failed to create texture sampler!");
     }
 }
 
 HammerTexture::HammerTexture(Hammer* eng, const std::string& path, HammerTextureFilter filter) 
-    : engine(eng) {
+    : pHammer(eng) {
     
     createTextureImage(path);
-    imageView = engine->createImageView(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels);
+    imageView = pHammer->createImageView(image, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels);
     createTextureSampler(filter);
     
     allocateDescriptorSet(); 
@@ -289,10 +289,10 @@ HammerTexture::HammerTexture(Hammer* eng, const std::string& path, HammerTexture
 }
 
 HammerTexture::~HammerTexture() {
-    vkDestroySampler(engine->getDevice(), sampler, nullptr);
-    vkDestroyImageView(engine->getDevice(), imageView, nullptr);
-    vkDestroyImage(engine->getDevice(), image, nullptr);
-    vkFreeMemory(engine->getDevice(), imageMemory, nullptr);
+    vkDestroySampler(pHammer->getDevice(), sampler, nullptr);
+    vkDestroyImageView(pHammer->getDevice(), imageView, nullptr);
+    vkDestroyImage(pHammer->getDevice(), image, nullptr);
+    vkFreeMemory(pHammer->getDevice(), imageMemory, nullptr);
     
     // Note: Descriptor Sets are usually freed automatically when the pool is destroyed i think, well i fucking hope
 }

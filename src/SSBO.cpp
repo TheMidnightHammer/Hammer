@@ -9,7 +9,7 @@
 
 
 HammerSSBO::HammerSSBO(Hammer* engine, const void* data, VkDeviceSize size) 
-    : engine(engine), bufferSize(size) {
+    : pHammer(engine), bufferSize(size) {
     
     createStorageBuffer(data);
     allocateAndWriteDescriptorSet();
@@ -17,10 +17,10 @@ HammerSSBO::HammerSSBO(Hammer* engine, const void* data, VkDeviceSize size)
 
 HammerSSBO::~HammerSSBO() {
     if (buffer != VK_NULL_HANDLE) {
-        vkDestroyBuffer(engine->getDevice(), buffer, nullptr);
+        vkDestroyBuffer(pHammer->getDevice(), buffer, nullptr);
     }
     if (bufferMemory != VK_NULL_HANDLE) {
-        vkFreeMemory(engine->getDevice(), bufferMemory, nullptr);
+        vkFreeMemory(pHammer->getDevice(), bufferMemory, nullptr);
     }
 }
 
@@ -33,10 +33,10 @@ void HammerSSBO::updateData(const void* newData, VkDeviceSize newSize) {
 
     if (bufferSize < newSize) {
         if (buffer != VK_NULL_HANDLE) {
-            vkDestroyBuffer(engine->getDevice(), buffer, nullptr);
+            vkDestroyBuffer(pHammer->getDevice(), buffer, nullptr);
         }
         if (bufferMemory != VK_NULL_HANDLE) {
-            vkFreeMemory(engine->getDevice(), bufferMemory, nullptr);
+            vkFreeMemory(pHammer->getDevice(), bufferMemory, nullptr);
         }
         bufferSize = newSize;
 
@@ -55,14 +55,14 @@ void HammerSSBO::updateData(const void* newData, VkDeviceSize newSize) {
         descriptorWrite.descriptorCount = 1;
         descriptorWrite.pBufferInfo = &bufferInfo;
 
-        vkUpdateDescriptorSets(engine->getDevice(), 1, &descriptorWrite, 0, nullptr);
+        vkUpdateDescriptorSets(pHammer->getDevice(), 1, &descriptorWrite, 0, nullptr);
 
     } else {
         
         void* mappedData;
-        vkMapMemory(engine->getDevice(), bufferMemory, 0, newSize, 0, &mappedData);
+        vkMapMemory(pHammer->getDevice(), bufferMemory, 0, newSize, 0, &mappedData);
         memcpy(mappedData, newData, static_cast<size_t>(newSize));
-        vkUnmapMemory(engine->getDevice(), bufferMemory);
+        vkUnmapMemory(pHammer->getDevice(), bufferMemory);
     }
 }
 
@@ -73,32 +73,32 @@ void HammerSSBO::createStorageBuffer(const void* data) {
     bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-    if (vkCreateBuffer(engine->getDevice(), &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
+    if (vkCreateBuffer(pHammer->getDevice(), &bufferInfo, nullptr, &buffer) != VK_SUCCESS) {
         throw std::runtime_error("Failed to create storage buffer!");
     }
 
     VkMemoryRequirements memRequirements;
-    vkGetBufferMemoryRequirements(engine->getDevice(), buffer, &memRequirements);
+    vkGetBufferMemoryRequirements(pHammer->getDevice(), buffer, &memRequirements);
 
     VkMemoryAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocInfo.allocationSize = memRequirements.size;
-    allocInfo.memoryTypeIndex = engine->findMemoryType(
+    allocInfo.memoryTypeIndex = pHammer->findMemoryType(
         memRequirements.memoryTypeBits, 
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
     );
 
-    if (vkAllocateMemory(engine->getDevice(), &allocInfo, nullptr, &bufferMemory) != VK_SUCCESS) {
+    if (vkAllocateMemory(pHammer->getDevice(), &allocInfo, nullptr, &bufferMemory) != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate storage buffer memory!");
     }
 
-    vkBindBufferMemory(engine->getDevice(), buffer, bufferMemory, 0);
+    vkBindBufferMemory(pHammer->getDevice(), buffer, bufferMemory, 0);
 
     if (data != nullptr) {
         void* mappedData;
-        vkMapMemory(engine->getDevice(), bufferMemory, 0, bufferSize, 0, &mappedData);
+        vkMapMemory(pHammer->getDevice(), bufferMemory, 0, bufferSize, 0, &mappedData);
         memcpy(mappedData, data, static_cast<size_t>(bufferSize));
-        vkUnmapMemory(engine->getDevice(), bufferMemory);
+        vkUnmapMemory(pHammer->getDevice(), bufferMemory);
     } else {
         throw std::runtime_error("ERROR: trying to create a shader storage buffer object without any data, data is nullptr\n");
     }
@@ -108,12 +108,12 @@ void HammerSSBO::allocateAndWriteDescriptorSet() {
     VkDescriptorSetAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     // Accessing engine fields directly:
-    allocInfo.descriptorPool = engine->getDescriptorPool(); 
+    allocInfo.descriptorPool = pHammer->getDescriptorPool(); 
     allocInfo.descriptorSetCount = 1;
-    VkDescriptorSetLayout temp = engine->getSsboSetLayout();
+    VkDescriptorSetLayout temp = pHammer->getSsboSetLayout();
     allocInfo.pSetLayouts = &temp;
 
-    if (vkAllocateDescriptorSets(engine->getDevice(), &allocInfo, &SSBODescriptorSet) != VK_SUCCESS) {
+    if (vkAllocateDescriptorSets(pHammer->getDevice(), &allocInfo, &SSBODescriptorSet) != VK_SUCCESS) {
         throw std::runtime_error("Failed to allocate SSBO descriptor set!");
     }
 
@@ -131,5 +131,5 @@ void HammerSSBO::allocateAndWriteDescriptorSet() {
     descriptorWrite.descriptorCount = 1;
     descriptorWrite.pBufferInfo = &bufferInfo;
 
-    vkUpdateDescriptorSets(engine->getDevice(), 1, &descriptorWrite, 0, nullptr);
+    vkUpdateDescriptorSets(pHammer->getDevice(), 1, &descriptorWrite, 0, nullptr);
 }

@@ -13,7 +13,7 @@
 // thanks to https://github.com/ZDev22/ZEngine/blob/main/src/ztext.h for the base implementation
 // and he use this https://github.com/justinmeiners/stb-truetype-example/blob/master/main.c as base implementation 
 
-HammerFont::HammerFont(Hammer* eng, const char* fontPath) : engine(eng) {
+HammerFont::HammerFont(Hammer* eng, const char* fontPath) : pHammer(eng) {
     FILE* fontFile = fopen(fontPath, "rb");
     fseek(fontFile, 0, SEEK_END);
     unsigned int size = ftell(fontFile);
