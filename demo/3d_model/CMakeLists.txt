@@ -17,7 +17,7 @@ set(SOURCE_FILES
     test.cpp
     ../../src/Engine.cpp
     ../../src/EngineInstance.cpp
-    ../../src/engineSwapchain.cpp
+    ../../src/EngineSwapchain.cpp
     ../../src/EngineDescriptors.cpp
     ../../src/EngineCommands.cpp
     ../../src/EngineImgui.cpp

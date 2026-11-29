@@ -85,15 +85,15 @@ Engine.initVulkan();
 
 ### 4. Pipelines
 
-In graphics programming graphics pipelines need to be configured to use effects or to put anything on the screen. HammerPipeline takes a few parameters: the Hammer instance, vertex shader path, fragment shader path, render triangle mod, render both sides of the triangle.
+In graphics programming graphics pipelines need to be configured to use effects or to put anything on the screen. HammerPipeline takes a few parameters: the Hammer instance, vertex shader path, fragment shader path, wireframeMode, render both sides of the triangle.
 
-The shaders MUST be precompiled using a SPIR-V compiler, the triangle mod is when you want to render the triangle normally or only the wireframe (each 3 lines of a triangle), the render 2 side triangle mod determines if you want to see both sides of triangles. Most games only render 1 side.
+The shaders MUST be precompiled using a SPIR-V compiler, wireframeMode is when you want to render the triangle normally or only the wireframe (each 3 lines of a triangle), the render 2 side triangle mod determines if you want to see both sides of triangles. Most games only render 1 side.
 
 ```
 std::string vPath = "shaders/vert.spv";
 std::string fPath = "shaders/frag.spv";
 HammerPipeline* mainPipeline = HammerPipeline(
-    Engine, vPath, fPath, 1, true
+    Engine, vPath, fPath, false, true
 );
 ```
 

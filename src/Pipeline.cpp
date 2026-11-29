@@ -73,7 +73,7 @@ void HammerPipeline::createGraphicsPipeline(
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
 
     // keep that just in case :|
-    //inputAssembly.topology = (renderTriangleMod == 1) ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+    //inputAssembly.topology = (wireframeMode == 1) ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
 
     inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     inputAssembly.primitiveRestartEnable = VK_FALSE;
@@ -88,11 +88,11 @@ void HammerPipeline::createGraphicsPipeline(
     rasterizer.depthClampEnable = VK_FALSE;
     rasterizer.rasterizerDiscardEnable = VK_FALSE;
 
-    // TODO: make renderTriangleMod wireframe mode or smt
+    // TODO: wireframeMode toggles polygon mode between line and fill
 
     if(wireframeMode){
         rasterizer.polygonMode = VK_POLYGON_MODE_LINE;
-    } else if(wireframeMode){
+    } else {
         rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
     }
 
