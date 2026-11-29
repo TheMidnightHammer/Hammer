@@ -12,12 +12,12 @@ HammerPipeline::HammerPipeline(
     Hammer* engine, 
     const std::string& vertPath, 
     const std::string& fragPath,
-    int renderTriangleMod,
+    bool wireframeMode,
     bool triangleRender2SideMode,
     HammerSSBO* targetSSBO
     ) : pHammer(engine), pSSBO(targetSSBO) {
     
-    createGraphicsPipeline(vertPath, fragPath, renderTriangleMod, triangleRender2SideMode);
+    createGraphicsPipeline(vertPath, fragPath,  wireframeMode, triangleRender2SideMode);
 }
 
 HammerPipeline::~HammerPipeline() {
@@ -35,7 +35,7 @@ HammerPipeline::~HammerPipeline() {
 void HammerPipeline::createGraphicsPipeline(
     const std::string& vertPath, 
     const std::string& fragPath,
-    int renderTriangleMod,
+    bool wireframeMode,
     bool triangleRender2SideMode) {
 
     auto vertShaderCode = pHammer->readFile(vertPath);
@@ -71,7 +71,11 @@ void HammerPipeline::createGraphicsPipeline(
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = (renderTriangleMod == 1) ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+
+    // keep that just in case :|
+    //inputAssembly.topology = (renderTriangleMod == 1) ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
+
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     inputAssembly.primitiveRestartEnable = VK_FALSE;
 
     VkPipelineViewportStateCreateInfo viewportState{};
@@ -83,7 +87,15 @@ void HammerPipeline::createGraphicsPipeline(
     rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     rasterizer.depthClampEnable = VK_FALSE;
     rasterizer.rasterizerDiscardEnable = VK_FALSE;
-    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+
+    // TODO: make renderTriangleMod wireframe mode or smt
+
+    if(wireframeMode){
+        rasterizer.polygonMode = VK_POLYGON_MODE_LINE;
+    } else if(wireframeMode){
+        rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+    }
+
     rasterizer.lineWidth = 1.0f;
     rasterizer.cullMode = triangleRender2SideMode ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
     rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;

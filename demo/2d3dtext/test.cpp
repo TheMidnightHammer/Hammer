@@ -30,7 +30,7 @@ int main() {
 
     std::string vertShader = "shaders/vert.spv";
     std::string fragShader = "shaders/frag.spv";
-    HammerPipeline* textPipeline = new HammerPipeline(engine, vertShader, fragShader, 1, true, nullptr);
+    HammerPipeline* textPipeline = new HammerPipeline(engine, vertShader, fragShader, false, true, nullptr);
 
     HammerFont font(engine, "fonts/Arial.ttf");
 

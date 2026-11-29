@@ -400,7 +400,7 @@ public:
         Hammer* pHammer, 
         const std::string& vertPath, 
         const std::string& fragPath,
-        int renderTriangleMod,
+        bool wireframeMode,
         bool triangleRender2SideMode,
         HammerSSBO* targetSSBO
     );
@@ -420,7 +420,7 @@ public:
     void createGraphicsPipeline(
         const std::string& vertPath, 
         const std::string& fragPath,
-        int renderTriangleMod,
+        bool wireframeMode,
         bool triangleRender2SideMode);
 
     Hammer* pHammer;

@@ -159,6 +159,14 @@ void Hammer::createLogicalDevice() {
     VkPhysicalDeviceFeatures deviceFeatures{};
     deviceFeatures.samplerAnisotropy = VK_TRUE;
 
+    deviceFeatures.fillModeNonSolid = VK_TRUE; // remove this if feature not wanted
+
+    // if (vkGetPhysicalDeviceFeatures.fillModeNonSolid) {
+    //     deviceFeatures.fillModeNonSolid = VK_TRUE;
+    // } else {
+    //     throw std::runtime_error("Error: Wireframe / non-solid fill mode not supported!");
+    // }
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
 

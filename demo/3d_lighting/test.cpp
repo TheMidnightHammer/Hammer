@@ -59,7 +59,7 @@ int main() {
     HammerSSBO* my_SSBO = new HammerSSBO(Engine, &light, bufferSize);
     
     // Allocate pipeline with new
-    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, 1, true, my_SSBO);
+    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, my_SSBO);
 
     HammerModel model("model/teapot.obj");
 

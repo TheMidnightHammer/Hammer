@@ -53,7 +53,7 @@ int main() {
     std::string vShader = "shaders/vert.spv";
     std::string fShader = "shaders/frag.spv";
 
-    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vShader, fShader, 1, true, NULL);
+    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vShader, fShader, 0, true, NULL);
     
     HammerMesh* meshA = new HammerMesh(Engine, mainPipeline, mainTexture, getVertices(), localIndices);
     HammerMesh* meshB = new HammerMesh(Engine, mainPipeline, mainTexture, getVertices(), localIndices);

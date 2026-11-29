@@ -37,7 +37,7 @@ int main() {
     
     // Converted to raw pointers
     HammerPipeline* mainPipeline = new HammerPipeline(
-        Engine, vPath, fPath, 1, true, nullptr
+        Engine, vPath, fPath, false, true, nullptr
     );
 
     HammerTexture* mainTexture = new HammerTexture(
