@@ -69,7 +69,7 @@ int main() {
 
     // Set 4 is a generic user SSBO. This demo only uses it for a simple tint,
     // but it can hold anything (RTS unit data, material parameters, ...).
-    struct UserData {
+    struct UserData { // this is just the color of the color
         alignas(16) glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
     };
 
