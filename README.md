@@ -40,6 +40,8 @@ Model loading (.obj only): makes it easier to load complex models
 
 Blazing fast text rendering: using stb_truetype.h and creating a texture of the text
 
+Shadow mapping: Rendering the scene (only depth buffer) by the lights perspective to create shadows
+
 <img width="994" height="995" alt="image" src="https://github.com/user-attachments/assets/30da7427-947c-4b01-8d5d-66f5567c69d5" />
 <img width="1228" height="966" alt="image" src="https://github.com/user-attachments/assets/7d6a529a-c3ba-4a30-881c-aeba3b27118b" />
 
