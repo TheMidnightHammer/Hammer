@@ -5,7 +5,7 @@ It supports simple collision detection, model loading, there is an example of al
 Want to chat with us?
 https://discord.gg/TRSJ8WD7Xr
 
-[Showoff.webm](https://github.com/user-attachments/assets/d3d87ad2-bde6-4431-944c-7280afff7d88)
+[Showoff.webm](https://github.com/user-attachments/assets/57e33734-ad55-43b6-a846-1eebc92e25d8)
 
 # The goal of Hammer
 The goal of Hammer is combining ease of use and the speed of Vulkan to make 2d/3d games as fast and fun as possible. With single-board computers like the Raspberry Pi 5, even old games like Doom 3 (dhewm3) will struggle, this is why I made a Vulkan engine with a very optimized rendering pipeline.
@@ -40,7 +40,7 @@ Model loading (.obj only): makes it easier to load complex models
 
 Blazing fast text rendering: using stb_truetype.h and creating a texture of the text
 
-<img width="632" height="706" alt="image" src="https://github.com/user-attachments/assets/157a91fb-d69d-4deb-9de6-efdec45e3402" />
+<img width="994" height="995" alt="image" src="https://github.com/user-attachments/assets/30da7427-947c-4b01-8d5d-66f5567c69d5" />
 <img width="1228" height="966" alt="image" src="https://github.com/user-attachments/assets/7d6a529a-c3ba-4a30-881c-aeba3b27118b" />
 
 
