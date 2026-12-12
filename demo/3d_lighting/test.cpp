@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <glm/glm.hpp>
+#include <iostream>
 
 
 
@@ -17,11 +18,11 @@ int main() {
         .isFullscreen = false,
         .windowWidth = 1000,
         .windowHeight = 1000,
-        .windowName = "Hammer",
+        .windowName = "Hammer - 3D Lighting + Shadows",
         .maxTextures = 1000, // what ever you want really
         .mouseLock = false,
-        .cameraSpeed = 1.0f,
-        .renderDistance = 16.0f,
+        .cameraSpeed = 0.5f,
+        .renderDistance = 256.0f,
         .stagingBufferSize = 1024*1024*16,
         .FPSTarget = 60.0f,
     };
@@ -30,74 +31,118 @@ int main() {
     Engine->initWindow();
     Engine->initVulkan();
 
-    Engine->cameraPosition = glm::vec3(5.0f, 5.0f, 15.0f);
-    Engine->cameraFront = glm::normalize(glm::vec3(0.0f, -0.5f, -1.0f));
+    // Create the shadow pipeline (depth-only pass + shadow map resources).
+    // Must be created after initVulkan() and before pipelines that sample the shadow map.
+    // The engine owns and destroys this pipeline during cleanup().
+    HammerRasterShadowPipeline* shadowPipeline = new HammerRasterShadowPipeline(
+        Engine,
+        "shaders/shadow_vert.spv",
+        false, // wireframeMode
+        true,  // triangleRender2SideMode (no culling for shadow casters)
+        4096   // shadow map resolution
+    );
+
+    Engine->cameraPosition = glm::vec3(8.0f, 8.0f, 16.0f);
+    Engine->cameraFront = glm::normalize(glm::vec3(-0.3f, -0.4f, -1.0f));
 
     std::string vPath = "shaders/vert.spv";
     std::string fPath = "shaders/frag.spv";
-    
 
-    struct Light { 
-        // Use 0.0 - 1.0 range
-        // Ambient: White at 20% intensity
-        alignas(16) glm::vec4 ambientLightColor{1.0f, 1.0f, 1.0f, 0.2f};
-
-        // Light Position
-        alignas(16) glm::vec3 lightPosition{0.0f, 0.0f, 0.0f}; 
-        
-        // PADDING: This ensures lightColor starts on a 16-byte boundary
-        float padding; 
-
-        // Light Color: Pure white at full intensity
-        alignas(16) glm::vec4 lightColor{1.0f, 1.0f, 1.0f, 1.0f};
+    // Set 3 is the user light SSBO. The array size is chosen by the user;
+    // Hammer does not impose a fixed maximum light count.
+    struct SceneLights {
+        HammerLight lights[2];
     };
 
-    Light light; 
+    SceneLights sceneLights{};
+    sceneLights.lights[0].ambientLightColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.12f);
+    sceneLights.lights[0].lightPosition = glm::vec3(5.0f, 8.0f, 5.0f);
+    sceneLights.lights[0].lightColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
 
-    // Calculate exact byte size of the vector payload
-    VkDeviceSize bufferSize = sizeof(Light);
-    HammerSSBO* my_SSBO = new HammerSSBO(Engine, &light, bufferSize);
-    
-    // Allocate pipeline with new
-    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, my_SSBO);
+    // A second, dimmer and cooler light to show off user-defined light arrays.
+    sceneLights.lights[1].ambientLightColor = glm::vec4(0.0f);
+    sceneLights.lights[1].lightPosition = glm::vec3(-6.0f, 5.0f, -4.0f);
+    sceneLights.lights[1].lightColor = glm::vec4(0.25f, 0.35f, 0.6f, 0.7f);
 
-    HammerModel model("model/teapot.obj");
+    VkDeviceSize lightBufferSize = sizeof(SceneLights);
+    HammerSSBO* lightSSBO = new HammerSSBO(Engine, &sceneLights, lightBufferSize);
 
-    // Allocate texture with new
+    // Set 4 is a generic user SSBO. This demo only uses it for a simple tint,
+    // but it can hold anything (RTS unit data, material parameters, ...).
+    struct UserData {
+        alignas(16) glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
+    };
+
+    UserData userData{};
+    HammerSSBO* userSSBO = new HammerSSBO(Engine, &userData, sizeof(UserData));
+
+    // Constructor order for SSBOs: generic set 4 first, then user lights for set 3.
+    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, userSSBO, lightSSBO);
+
+    HammerModel model("model/teapotFixed.obj");
+
+    // Allocate textures
     HammerTexture* dirtTexture = new HammerTexture(Engine, "textures/texture.png", HammerTextureFilter::Nearest);
+    HammerTexture* whiteTexture = new HammerTexture(Engine, "textures/white.png", HammerTextureFilter::Nearest);
 
-    // Allocate mesh with new and push the raw pointer to the engine
+    // Shadow-casting teapot
     HammerMesh* myMesh1 = new HammerMesh(Engine, mainPipeline, dirtTexture, model.vertexData, model.indexData);
-    
+    myMesh1->position = glm::vec3(0.0f, 0.0f, 0.0f);
+    myMesh1->castShadow = true;      // this object writes into the shadow map
+    myMesh1->receiveShadow = true;   // this object samples the shadow map
     Engine->meshes.push_back(myMesh1);
 
+    // Note: normals point up (+Y) so the light affects it.
+    std::vector<Vertex> groundVertices = {
+        {{-20.0f, -1.5f, -20.0f}, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+        {{ 20.0f, -1.5f, -20.0f}, {1.0f, 1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+        {{ 20.0f, -1.5f,  20.0f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},
+        {{-20.0f, -1.5f,  20.0f}, {1.0f, 1.0f, 1.0f}, {0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},
+    };
+    std::vector<uint32_t> groundIndices = {0, 1, 2, 2, 3, 0};
+    HammerMesh* ground = new HammerMesh(Engine, mainPipeline, whiteTexture, groundVertices, groundIndices);
+    ground->castShadow = false;      // usually the ground doesn't need to cast onto itself
+    ground->receiveShadow = true;    // but it should receive shadows
+    Engine->meshes.push_back(ground);
+
     HammerAsyncLogger logger;
+
+    bool movingLight = true;
+    bool shadowsOn = true;
+    bool key1Prev = false, key2Prev = false, key3Prev = false, keyLPrev = false;
 
     Engine->drawPassStart();
     while (!glfwWindowShouldClose(Engine->window)) {
         Engine->updateFrameTimeStart();
-
         Engine->sleepForTargetFrameRate();
 
         static auto startTime = std::chrono::high_resolution_clock::now();
-
         auto currentTime = std::chrono::high_resolution_clock::now();
         float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
         
-        float radius = 5.0f;
-        light.lightPosition = glm::vec3(
-            radius * cos(time), 
-            7.0f,               // Keep height constant
-            radius * sin(time)
+        if (movingLight) {
+            float radius = 8.0f;
+            sceneLights.lights[0].lightPosition = glm::vec3(
+                radius * cos(time),
+                8.0f + 2.0f * sin(time * 0.7f),
+                radius * sin(time)
+            );
+        }
+
+        // Update shadow matrix to follow the light (directional/spot-like orthographic projection).
+        // The target is the scene center; ortho size covers the demo scene.
+        shadowPipeline->updateLightMatrix(
+            sceneLights.lights[0].lightPosition, // light position
+            glm::vec3(0.0f, 0.0f, 0.0f),   // look-at target
+            20.0f,                         // ortho half-size
+            0.1f,                          // near
+            60.0f                          // far
         );
 
-        my_SSBO->updateData(&light, bufferSize);
-
+        lightSSBO->updateData(&sceneLights, lightBufferSize);
 
         Engine->updateCameraDefault3D();
-        
         Engine->drawFrame(); 
-        
         Engine->updateFrameTimeEnd();
     }
     Engine->drawPassEnd();
@@ -105,8 +150,10 @@ int main() {
     // Clean up allocated resources
     delete mainPipeline;
     delete dirtTexture;
-    delete my_SSBO;
-    // myMesh is cleaned up inside Engine.cleanup() via the loop we added earlier
+    delete whiteTexture;
+    delete lightSSBO;
+    delete userSSBO;
+    // meshes (myMesh1, ground) are cleaned up inside Engine::cleanup()
 
     Engine->cleanup();
 

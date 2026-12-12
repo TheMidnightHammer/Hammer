@@ -29,6 +29,7 @@ void Hammer::initVulkan() {
     createUniformBuffers();
     createDescriptorPool();
     createDescriptorSets();
+    createEngineLightData();
     createCommandBuffers();
     createSyncObjects();
 }
@@ -41,6 +42,16 @@ void Hammer::cleanup() {
         delete mesh;
     }
     meshes.clear();
+
+    if (shadowPipeline != nullptr) {
+        delete shadowPipeline;
+        shadowPipeline = nullptr;
+    }
+
+    for (HammerSSBO* lightSSBO : engineLightSSBOs) {
+        delete lightSSBO;
+    }
+    engineLightSSBOs.clear();
 
     if(useImGui){
         ImGui_ImplVulkan_Shutdown();

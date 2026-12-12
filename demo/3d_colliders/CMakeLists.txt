@@ -24,6 +24,7 @@ set(SOURCE_FILES
     ../../src/EngineDescriptors.cpp
     ../../src/EngineCommands.cpp
     ../../src/EngineImgui.cpp
+    ../../src/ShadowPipeline.cpp
     ../../src/Images.cpp
     ../../src/Mesh.cpp
     ../../src/Model.cpp

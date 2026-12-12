@@ -110,7 +110,7 @@ void HammerSSBO::allocateAndWriteDescriptorSet() {
     // Accessing engine fields directly:
     allocInfo.descriptorPool = pHammer->getDescriptorPool(); 
     allocInfo.descriptorSetCount = 1;
-    VkDescriptorSetLayout temp = pHammer->getSsboSetLayout();
+    VkDescriptorSetLayout temp = pHammer->getSSBOSetLayout();
     allocInfo.pSetLayouts = &temp;
 
     if (vkAllocateDescriptorSets(pHammer->getDevice(), &allocInfo, &SSBODescriptorSet) != VK_SUCCESS) {
