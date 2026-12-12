@@ -79,14 +79,17 @@ void Hammer::createDescriptorPool() {
     poolSizes[0].descriptorCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) * 10;
 
     // Combined Image Samplers (Set 1 for textures - used by ALL pipelines)
+    // Extra budget included for shadow map samplers.
     poolSizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    poolSizes[1].descriptorCount = 1000;
+    poolSizes[1].descriptorCount = static_cast<uint32_t>(1000 + maxTextures);
 
-    // Storage Buffers (Set 2 for custom SSBO data - used ONLY by SSBO-enabled pipelines)
-    // We allocate a budget of 100 max concurrent SSBO allocations across the engine
+    // Storage Buffers (sets 2, 3 and 4)
+    // Set 2 is engine-owned (one per frame in flight). Sets 3 and 4 are user
+    // SSBOs: light data and arbitrary custom data. We allocate a budget of 100
+    // max concurrent user SSBO allocations across the engine.
     uint32_t maxSSBOs = 100;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    poolSizes[2].descriptorCount = maxSSBOs;
+    poolSizes[2].descriptorCount = maxSSBOs + static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
 
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -94,7 +97,8 @@ void Hammer::createDescriptorPool() {
     poolInfo.pPoolSizes = poolSizes.data();
 
     // Total maximum sets that can be allocated out of this pool at any given time
-    poolInfo.maxSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) + maxTextures + maxSSBOs;
+    // (+16 headroom for shadow/internal sets)
+    poolInfo.maxSets = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT) + static_cast<uint32_t>(maxTextures) + maxSSBOs + 16;
 
     poolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
 
@@ -134,4 +138,24 @@ void Hammer::createDescriptorSets() {
 
         vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
     }
+}
+
+void Hammer::createEngineLightData() {
+    // One SSBO per frame in flight. The shadow pipeline may not exist yet (or at
+    // all), so start with an identity light-space matrix.
+    HammerEngineLightData lightData{};
+    lightData.lightSpace = getLightSpaceMatrix();
+
+    engineLightSSBOs.clear();
+    engineLightSSBOs.resize(MAX_FRAMES_IN_FLIGHT, nullptr);
+    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        engineLightSSBOs[i] = new HammerSSBO(this, &lightData, sizeof(HammerEngineLightData));
+    }
+}
+
+VkDescriptorSet Hammer::getEngineLightDescriptorSet(uint32_t frameIndex) {
+    if (engineLightSSBOs.empty()) {
+        return VK_NULL_HANDLE;
+    }
+    return engineLightSSBOs[frameIndex % engineLightSSBOs.size()]->getDescriptorSet();
 }

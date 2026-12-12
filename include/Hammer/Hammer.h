@@ -88,6 +88,32 @@ struct UniformBufferObject {
     alignas(16) glm::mat4 proj;
 };
 
+// Engine-owned light data (descriptor set 2, binding 0).
+// This is where engine-wide light state lives. Right now that is the light-space
+// matrix used by shadow-mapped shaders (it used to be a member of the UBO).
+// Extend this struct when the engine needs to expose more light data globally.
+struct HammerEngineLightData {
+    alignas(16) glm::mat4 lightSpace = glm::mat4(1.0f);
+};
+
+// User light data (descriptor set 3, binding 0).
+// Put an array of these in your own SSBO struct; the array size is completely
+// up to you. There is no fixed maximum light count in Hammer.
+struct HammerLight {
+    // Use 0.0 - 1.0 range
+    // Ambient: White at 20% intensity
+    alignas(16) glm::vec4 ambientLightColor{1.0f, 1.0f, 1.0f, 0.00f};
+
+    // Light Position
+    alignas(16) glm::vec3 lightPosition{5.0f, 8.0f, 5.0f};
+
+    // PADDING: This ensures lightColor starts on a 16-byte boundary
+    float padding = 0.0f;
+
+    // Light Color: Pure white at full intensity
+    alignas(16) glm::vec4 lightColor{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
 struct Vertex {
     glm::vec3 pos;
     glm::vec3 color;
@@ -116,7 +142,8 @@ class HammerTexture;
 
 struct MeshPushConstants {
     glm::mat4 modelMatrix;
-}; // prob wont change, to pass data to the shader just use SSBOs
+    glm::ivec4 params; // x = receiveShadow (0/1), y/z/w reserved
+}; // pass per-mesh data to shaders; extend params as needed
 
 struct QueueFamilyIndices {
     std::optional<uint32_t> graphicsFamily;
@@ -338,6 +365,10 @@ private:
     void allocateDescriptorSet(); 
 };
 
+struct ShadowPushConstants {
+    glm::mat4 lightSpaceModel;
+};
+
 class HammerMesh {
 public:
     HammerMesh(Hammer* pHammer, 
@@ -350,6 +381,8 @@ public:
     ~HammerMesh();
 
     bool draw = true;
+    bool castShadow = true;
+    bool receiveShadow = true;
 
     glm::vec3 position = glm::vec3(0.0f);
     glm::vec3 rotation = glm::vec3(0.0f);
@@ -362,6 +395,7 @@ public:
     HammerMesh& operator=(const HammerMesh&) = delete;
 
     void bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFrame);
+    void bindAndDrawShadow(VkCommandBuffer commandBuffer, VkPipelineLayout shadowPipelineLayout, const glm::mat4& lightSpaceMatrix);
     
     HammerPipeline* getPipeline() const { return pPipeline; }
     HammerTexture* getTexture() const { return pTexture; }
@@ -394,6 +428,13 @@ private:
     uint32_t indexCount;
 };
 
+// Descriptor set layout used by every HammerPipeline:
+//   set 0, binding 0: engine UBO (view, proj)
+//   set 1, binding 0: user texture (combined image sampler)
+//   set 2, binding 0: engine light data SSBO (HammerEngineLightData)
+//   set 3, binding 0: user light data SSBO (usually an array of HammerLight)
+//   set 4, binding 0: generic user SSBO
+//   set 5, binding 0: engine shadow map (only if a shadow pipeline exists)
 class HammerPipeline {
 public:
     HammerPipeline(
@@ -402,7 +443,8 @@ public:
         const std::string& fragPath,
         bool wireframeMode,
         bool triangleRender2SideMode,
-        HammerSSBO* targetSSBO
+        HammerSSBO* targetSSBO,
+        HammerSSBO* targetLightSSBO = nullptr
     );
 
         // TODO:
@@ -424,9 +466,92 @@ public:
         bool triangleRender2SideMode);
 
     Hammer* pHammer;
-    VkPipeline graphicsPipeline;
-    VkPipelineLayout pipelineLayout;    
+    VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    // Set 4: generic user SSBO. Use it for anything (unit data, material data...).
     HammerSSBO* pSSBO = nullptr;
+    // Set 3: user light SSBO. Typically an array of HammerLight inside a struct.
+    HammerSSBO* pLightSSBO = nullptr;
+    // True when this pipeline's layout includes the shadow map set.
+    bool hasShadowMapBinding = false;
+    uint32_t shadowSetIndex = 0;
+};
+
+
+// Dedicated depth-only pipeline for shadow-map rendering. It owns the shadow
+// render pass, depth textures, sampler, descriptor sets and the graphics
+// pipeline, so shadows no longer have to be initialized through Hammer.
+// The constructor mirrors HammerPipeline's rasterization inputs (minus the
+// fragment shader and SSBO, which a depth-only pass does not need).
+class HammerRasterShadowPipeline {
+public:
+    HammerRasterShadowPipeline(
+        Hammer* pHammer,
+        const std::string& vertPath,
+        bool wireframeMode,
+        bool triangleRender2SideMode,
+        uint32_t resolution = 2048
+    );
+
+    ~HammerRasterShadowPipeline();
+
+    HammerRasterShadowPipeline(const HammerRasterShadowPipeline&) = delete;
+    HammerRasterShadowPipeline& operator=(const HammerRasterShadowPipeline&) = delete;
+
+    void setEnabled(bool enabled) { shadowsEnabled = enabled && shadowResourcesReady; }
+    bool isEnabled() const { return shadowsEnabled && shadowResourcesReady; }
+
+    void updateLightMatrix(const glm::vec3& lightPosition,
+                           const glm::vec3& target = glm::vec3(0.0f),
+                           float orthoSize = 20.0f,
+                           float nearPlane = 0.1f,
+                           float farPlane = 100.0f);
+
+    void record(VkCommandBuffer commandBuffer,
+                const std::vector<HammerMesh*>& meshes,
+                uint32_t frameIndex);
+
+    VkDescriptorSet getDescriptorSet(uint32_t frameIndex) const {
+        if (shadowDescriptorSets.empty()) return VK_NULL_HANDLE;
+        return shadowDescriptorSets[frameIndex % shadowDescriptorSets.size()];
+    }
+    VkDescriptorSetLayout getSetLayout() const { return shadowSetLayout; }
+    VkRenderPass getRenderPass() const { return shadowRenderPass; }
+    uint32_t getResolution() const { return shadowMapResolution; }
+    glm::mat4 getLightSpaceMatrix() const { return lightSpaceMatrix; }
+
+    Hammer* pHammer;
+    VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+
+private:
+    void createResources();
+    void createRenderPass();
+    void createSampler();
+    void createDescriptorSetLayout();
+    void createPipeline(const std::string& vertPath,
+                        bool wireframeMode,
+                        bool triangleRender2SideMode);
+    void destroyResources();
+
+    bool shadowsEnabled = false;
+    bool shadowResourcesReady = false;
+    uint32_t shadowMapResolution = 2048;
+    float shadowDepthBiasConstant = 1.5f;
+    float shadowDepthBiasSlope = 2.0f;
+
+    // Per-frame-in-flight resources to avoid GPU hazards when MAX_FRAMES_IN_FLIGHT > 1.
+    std::vector<VkImage> shadowImages;
+    std::vector<VkDeviceMemory> shadowImageMemories;
+    std::vector<VkImageView> shadowImageViews;
+    std::vector<VkFramebuffer> shadowFramebuffers;
+    std::vector<VkDescriptorSet> shadowDescriptorSets;
+
+    VkSampler shadowSampler = VK_NULL_HANDLE;
+    VkRenderPass shadowRenderPass = VK_NULL_HANDLE;
+    VkDescriptorSetLayout shadowSetLayout = VK_NULL_HANDLE;
+
+    glm::mat4 lightSpaceMatrix = glm::mat4(1.0f);
 };
 
 
@@ -514,6 +639,32 @@ public:
 
     void setMaxBufferSize(VkDeviceSize size);
 
+    // Shadow mapping. The shadow pipeline is created by constructing a
+    // HammerRasterShadowPipeline; there is no engine-side initShadows() entry
+    // point anymore. These helpers forward to the registered shadow pipeline.
+    void updateShadowLightMatrix(const glm::vec3& lightPosition,
+                                 const glm::vec3& target = glm::vec3(0.0f),
+                                 float orthoSize = 20.0f,
+                                 float nearPlane = 0.1f,
+                                 float farPlane = 100.0f);
+    void setShadowsEnabled(bool enabled) {
+        if (shadowPipeline != nullptr) shadowPipeline->setEnabled(enabled);
+    }
+    bool isShadowsEnabled() const {
+        return shadowPipeline != nullptr && shadowPipeline->isEnabled();
+    }
+    VkDescriptorSet getShadowDescriptorSet(uint32_t frameIndex) const {
+        if (shadowPipeline == nullptr) return VK_NULL_HANDLE;
+        return shadowPipeline->getDescriptorSet(frameIndex);
+    }
+    VkDescriptorSetLayout getShadowSetLayout() const {
+        return shadowPipeline != nullptr ? shadowPipeline->getSetLayout() : VK_NULL_HANDLE;
+    }
+    glm::mat4 getLightSpaceMatrix() const {
+        return shadowPipeline != nullptr ? shadowPipeline->getLightSpaceMatrix() : glm::mat4(1.0f);
+    }
+    HammerRasterShadowPipeline* getShadowPipeline() const { return shadowPipeline; }
+
 
 
 
@@ -575,9 +726,12 @@ public:
         return textureSetLayout;
     }
 
-    VkDescriptorSetLayout getSsboSetLayout() {
+    VkDescriptorSetLayout getSSBOSetLayout() {
         return SSBOSetLayout;
     }
+
+    // Engine-owned light data descriptor set (set 2). Bound automatically by meshes.
+    VkDescriptorSet getEngineLightDescriptorSet(uint32_t frameIndex);
 
     // used for updating buffers super fast and avoiding buffer creating overhead
     VkBuffer stagingBuffer = VK_NULL_HANDLE;
@@ -645,6 +799,10 @@ private:
 	std::vector<VkDeviceMemory> uniformBuffersMemory;
 	std::vector<void*> uniformBuffersMapped;
 
+    // Engine-owned light data SSBOs (set 2). One per frame in flight so the
+    // CPU can update the light-space matrix without racing the GPU.
+    std::vector<HammerSSBO*> engineLightSSBOs;
+
 	VkDescriptorPool descriptorPool;
 	std::vector<VkDescriptorSet> descriptorSets;
 
@@ -656,6 +814,15 @@ private:
 	std::vector<VkSemaphore> renderFinishedSemaphores;
 	std::vector<VkFence> inFlightFences;
 	uint32_t currentFrame = 0;
+
+    // Shadow pipeline registered by HammerRasterShadowPipeline. The pipeline
+    // object owns all shadow resources; Hammer only forwards to it.
+    HammerRasterShadowPipeline* shadowPipeline = nullptr;
+
+    void registerShadowPipeline(HammerRasterShadowPipeline* pipeline);
+    void unregisterShadowPipeline(HammerRasterShadowPipeline* pipeline);
+
+    friend class HammerRasterShadowPipeline;
 
     double previousTime = glfwGetTime();
     int frameCount = 0;
@@ -710,6 +877,9 @@ private:
 
     bool hasStencilComponent(VkFormat format);
 
+    // Shadow mapping internals
+    void recordShadowPass(VkCommandBuffer commandBuffer);
+
     void createTextureImage();
 
     void createTextureSampler();
@@ -719,6 +889,8 @@ private:
     void createIndexBuffer();
 
     void createUniformBuffers();
+
+    void createEngineLightData();
 
     void createDescriptorPool();
 

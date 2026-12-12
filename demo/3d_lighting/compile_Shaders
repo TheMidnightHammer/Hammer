@@ -4,3 +4,4 @@ cd shaders
 
 glslangValidator -V vert.vert -o vert.spv
 glslangValidator -V frag.frag -o frag.spv
+glslangValidator -V shadow.vert -o shadow_vert.spv

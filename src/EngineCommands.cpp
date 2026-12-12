@@ -46,6 +46,10 @@ void Hammer::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIn
         throw std::runtime_error("failed to begin recording command buffer!");
     }
 
+    // Phase 1: shadow pass (depth-only). Renders shadow casters into the shadow map.
+    recordShadowPass(commandBuffer);
+
+    // Phase 2: main color pass.
     VkRenderPassBeginInfo renderPassInfo{};
     renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     renderPassInfo.renderPass = renderPass;
@@ -138,6 +142,7 @@ void Hammer::updateUniformBuffer(uint32_t currentImage) {
 
     auto currentTime = std::chrono::high_resolution_clock::now();
     float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
+    (void)time; // reserved for future use
 
     UniformBufferObject ubo{};
     ubo.model = glm::mat4(1.0f);
@@ -148,6 +153,13 @@ void Hammer::updateUniformBuffer(uint32_t currentImage) {
     ubo.view = view;
 
     memcpy(uniformBuffersMapped[currentImage], &ubo, sizeof(ubo));
+
+    // Engine light data lives in set 2 (SSBO), not in the UBO.
+    if (!engineLightSSBOs.empty()) {
+        HammerEngineLightData lightData{};
+        lightData.lightSpace = getLightSpaceMatrix();
+        engineLightSSBOs[currentImage % engineLightSSBOs.size()]->updateData(&lightData, sizeof(HammerEngineLightData));
+    }
 }
 
 void Hammer::drawFrame() {

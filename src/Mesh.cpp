@@ -40,18 +40,67 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->pipelineLayout, 1, 1, &pTexture->descriptorSet, 0, nullptr);
         }
 
-        if (pPipeline->pSSBO != nullptr && pPipeline->pSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
-            VkDescriptorSet SSBODescriptorSet = pPipeline->pSSBO->getDescriptorSet(); // compiler was yapping too much
+        // Set 2: engine-owned light data (light-space matrix, etc.).
+        VkDescriptorSet engineLightSet = pHammer->getEngineLightDescriptorSet(currentFrame);
+        if (engineLightSet != VK_NULL_HANDLE) {
             vkCmdBindDescriptorSets(
                 commandBuffer,
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
                 pPipeline->pipelineLayout,
                 2,
                 1,
+                &engineLightSet,
+                0,
+                nullptr
+            );
+        }
+
+        // Set 3: user light data (usually an array of HammerLight).
+        if (pPipeline->pLightSSBO != nullptr && pPipeline->pLightSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
+            VkDescriptorSet lightDescriptorSet = pPipeline->pLightSSBO->getDescriptorSet();
+            vkCmdBindDescriptorSets(
+                commandBuffer,
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                pPipeline->pipelineLayout,
+                3,
+                1,
+                &lightDescriptorSet,
+                0,
+                nullptr
+            );
+        }
+
+        // Set 4: generic user SSBO.
+        if (pPipeline->pSSBO != nullptr && pPipeline->pSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
+            VkDescriptorSet SSBODescriptorSet = pPipeline->pSSBO->getDescriptorSet(); // compiler was yapping too much
+            vkCmdBindDescriptorSets(
+                commandBuffer,
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                pPipeline->pipelineLayout,
+                4,
+                1,
                 &SSBODescriptorSet,
                 0,
                 nullptr
             );
+        }
+
+        // Bind shadow map when this pipeline was created with a shadow set layout.
+        // The descriptor set is per-frame to match the per-frame shadow map image.
+        if (pPipeline->hasShadowMapBinding) {
+            VkDescriptorSet shadowSet = pHammer->getShadowDescriptorSet(currentFrame);
+            if (shadowSet != VK_NULL_HANDLE) {
+                vkCmdBindDescriptorSets(
+                    commandBuffer,
+                    VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    pPipeline->pipelineLayout,
+                    pPipeline->shadowSetIndex,
+                    1,
+                    &shadowSet,
+                    0,
+                    nullptr
+                );
+            }
         }
 
         glm::mat4 model = glm::mat4(1.0f);
@@ -65,6 +114,7 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
 
         MeshPushConstants push{};
         push.modelMatrix = model;
+        push.params = glm::ivec4(receiveShadow ? 1 : 0, 0, 0, 0);
 
         vkCmdPushConstants(
             commandBuffer,
@@ -77,6 +127,38 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
 
         vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
     }
+}
+
+void HammerMesh::bindAndDrawShadow(VkCommandBuffer commandBuffer, VkPipelineLayout shadowPipelineLayout, const glm::mat4& lightSpaceMatrix) {
+    if (!draw || !castShadow) {
+        return;
+    }
+
+    VkBuffer vertexBuffers[] = {vertexBuffer};
+    VkDeviceSize offsets[] = {0};
+    vkCmdBindVertexBuffers(commandBuffer, 0, 1, vertexBuffers, offsets);
+    vkCmdBindIndexBuffer(commandBuffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+
+    glm::mat4 model = glm::mat4(1.0f);
+    model = glm::translate(model, position);
+    model = glm::rotate(model, glm::radians(rotation.x), glm::vec3(1, 0, 0));
+    model = glm::rotate(model, glm::radians(rotation.y), glm::vec3(0, 1, 0));
+    model = glm::rotate(model, glm::radians(rotation.z), glm::vec3(0, 0, 1));
+    model = glm::scale(model, scale);
+
+    ShadowPushConstants push{};
+    push.lightSpaceModel = lightSpaceMatrix * model;
+
+    vkCmdPushConstants(
+        commandBuffer,
+        shadowPipelineLayout,
+        VK_SHADER_STAGE_VERTEX_BIT,
+        0,
+        sizeof(ShadowPushConstants),
+        &push
+    );
+
+    vkCmdDrawIndexed(commandBuffer, indexCount, 1, 0, 0, 0);
 }
 
 

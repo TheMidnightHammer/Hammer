@@ -14,8 +14,9 @@ HammerPipeline::HammerPipeline(
     const std::string& fragPath,
     bool wireframeMode,
     bool triangleRender2SideMode,
-    HammerSSBO* targetSSBO
-    ) : pHammer(engine), pSSBO(targetSSBO) {
+    HammerSSBO* targetSSBO,
+    HammerSSBO* targetLightSSBO
+    ) : pHammer(engine), pSSBO(targetSSBO), pLightSSBO(targetLightSSBO) {
     
     createGraphicsPipeline(vertPath, fragPath,  wireframeMode, triangleRender2SideMode);
 }
@@ -31,6 +32,7 @@ HammerPipeline::~HammerPipeline() {
         pipelineLayout = VK_NULL_HANDLE;
     }
 }
+
 
 void HammerPipeline::createGraphicsPipeline(
     const std::string& vertPath, 
@@ -133,20 +135,37 @@ void HammerPipeline::createGraphicsPipeline(
     VkPushConstantRange pushConstantRange{};
     pushConstantRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     pushConstantRange.offset = 0;
-    pushConstantRange.size = sizeof(glm::mat4);
+    // Must match MeshPushConstants (model matrix + params). Shaders may declare only the mat4.
+    pushConstantRange.size = sizeof(MeshPushConstants);
 
+    // Fixed descriptor set layout. Every pipeline gets sets 0-4; set 5 only exists
+    // when a HammerRasterShadowPipeline was created before this pipeline.
+    //   set 0, binding 0 = engine UBO (view, proj)
+    //   set 1, binding 0 = user texture (combined image sampler)
+    //   set 2, binding 0 = engine light data SSBO
+    //   set 3, binding 0 = user light data SSBO (array of HammerLight)
+    //   set 4, binding 0 = generic user SSBO
+    //   set 5, binding 0 = engine shadow map (combined image sampler, optional)
+    VkDescriptorSetLayout ssboLayout = pHammer->getSSBOSetLayout();
     std::vector<VkDescriptorSetLayout> setLayouts = {
-        pHammer->getGlobalSetLayout(), 
-        pHammer->getTextureSetLayout()
+        pHammer->getGlobalSetLayout(),   // set 0
+        pHammer->getTextureSetLayout(),  // set 1
+        ssboLayout,                      // set 2: engine light data
+        ssboLayout,                      // set 3: user light data
+        ssboLayout                       // set 4: user custom data
     };
 
-    if (pSSBO != nullptr) {
-        setLayouts.push_back(pHammer->getSsboSetLayout());
+    hasShadowMapBinding = false;
+    shadowSetIndex = 0;
+    if (pHammer->getShadowSetLayout() != VK_NULL_HANDLE) {
+        shadowSetIndex = static_cast<uint32_t>(setLayouts.size()); // set 5
+        setLayouts.push_back(pHammer->getShadowSetLayout());
+        hasShadowMapBinding = true;
     }
 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
     pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipelineLayoutInfo.setLayoutCount = static_cast<uint32_t>(setLayouts.size()); // 2, or 3 because of the SSBO
+    pipelineLayoutInfo.setLayoutCount = static_cast<uint32_t>(setLayouts.size());
     pipelineLayoutInfo.pSetLayouts = setLayouts.data();
 
     pipelineLayoutInfo.pushConstantRangeCount = 1;
