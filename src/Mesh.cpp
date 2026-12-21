@@ -40,7 +40,7 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->pipelineLayout, 1, 1, &pTexture->descriptorSet, 0, nullptr);
         }
 
-        // Set 3: light data. Prefer an explicit pipeline light SSBO, otherwise use
+        // Set 2: light data. Prefer an explicit pipeline light SSBO, otherwise use
         // the engine-managed SSBO that mirrors Hammer::lights.
         HammerSSBO* lightSSBO = pPipeline->pLightSSBO;
         if (lightSSBO == nullptr) {
@@ -52,7 +52,7 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
                 commandBuffer,
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
                 pPipeline->pipelineLayout,
-                3,
+                2,
                 1,
                 &lightDescriptorSet,
                 0,
@@ -60,14 +60,14 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
             );
         }
 
-        // Set 4: generic user SSBO.
+        // Set 3: generic user SSBO.
         if (pPipeline->pSSBO != nullptr && pPipeline->pSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
             VkDescriptorSet SSBODescriptorSet = pPipeline->pSSBO->getDescriptorSet(); // compiler was yapping too much
             vkCmdBindDescriptorSets(
                 commandBuffer,
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
                 pPipeline->pipelineLayout,
-                4,
+                3,
                 1,
                 &SSBODescriptorSet,
                 0,

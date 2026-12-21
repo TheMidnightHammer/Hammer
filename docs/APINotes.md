@@ -23,21 +23,38 @@ This file collects practical limitations, ownership rules, and integration notes
 
 ## Descriptor / pipeline layout
 
-- `HammerPipeline` uses a fixed descriptor-set layout:
-  - set 0, binding 0: engine UBO (`UniformBufferObject`, view/proj/model placeholder)
-  - set 1, binding 0: texture (`combined image sampler`)
-  - set 2, binding 0: engine SSBO slot (reserved; layout exists, but engine does not currently bind/manage a set-2 SSBO)
-  - set 3, binding 0: user light-data SSBO (typically an array of `HammerLight` inside a user struct)
-  - set 4, binding 0: generic user SSBO
-  - set 5, binding 0..N-1: shadow map samplers (one per light, when a shadow pipeline is attached)
-  - set 5, binding N: shadow light-space matrices SSBO (`N == HAMMER_MAX_SHADOW_MAPS`)
-- The same SSBO descriptor-set layout is reused for sets 2/3/4.
+### Descriptor set table
+
+| Set | Binding | Type | C++ side | Shader side | Status |
+|-----|---------|------|----------|-------------|--------|
+| 0 | 0 | UBO | `getGlobalSetLayout()` | `layout(set=0, binding=0) uniform UniformBufferObject` | ✅ Used |
+| 1 | 0 | `sampler2D` | `getTextureSetLayout()` | `layout(set=1, binding=0) uniform sampler2D texSampler` | ✅ Used |
+| 2 | 0 | SSBO | `ssboLayout` | `layout(set=2, binding=0) readonly buffer LightBuffer` | ✅ Used |
+| 3 | 0 | SSBO | `ssboLayout` | `layout(set=3, binding=0) readonly buffer UserBuffer` | ⚠️ Optional (commented out in `frag.frag`) |
+| 4 | 0..N-1 | `sampler2D` | `pShadowPipeline->getSetLayout()` | `layout(set=4, binding=0..63) uniform sampler2D shadowMap*` | ✅ Used (when shadow pipeline attached) |
+| 4 | N | SSBO | — | `layout(set=4, binding=N) readonly buffer ShadowLightSpaceBuffer` | ✅ Used (when shadow pipeline attached) |
+
+- N = `HAMMER_MAX_SHADOW_MAPS` = **64** (defined in `Hammer.h`).
+- The same SSBO descriptor-set layout (`getSSBOSetLayout()`) is reused for sets 2 and 3.
 - Descriptor pool sizes are fixed at creation time (`createDescriptorPool()`), based partly on `maxTextures` and partly on internal constants. Creating many textures/SSBOs beyond those budgets can fail descriptor allocation.
+
+### HammerPipeline constructor parameters
+
+All three of the following must be passed explicitly — **no default `nullptr`**:
+
+| Parameter | Description | Required if shader uses |
+|-----------|-------------|------------------------|
+| `targetSSBO` | Set 3: generic user SSBO | Set 3 bindings (`UserBuffer`) |
+| `targetLightSSBO` | Set 2: user light-data SSBO | Set 2 bindings (`LightBuffer`) |
+| `targetShadowPipeline` | Set 4: shadow maps + light-space matrices | Set 4 bindings (`shadowMap*`, `shadowLights`) |
+
+If your fragment shader declares `set = 4` bindings, you **must** pass a non-null `targetShadowPipeline`. Omitting it produces a pipeline layout that lacks set 4, which violates [VUID-VkGraphicsPipelineCreateInfo-layout-07988](https://docs.vulkan.org/spec/latest/chapters/pipelines.html#VUID-VkGraphicsPipelineCreateInfo-layout-07988) and triggers a validation-layer error followed by a segfault at draw time.
 
 ## Shadows / lighting
 
-- `HammerRasterShadowPipeline` supports a maximum of `HAMMER_MAX_SHADOW_MAPS` shadowed lights (currently 8). This is defined by `HAMMER_MAX_SHADOW_MAPS` in `Hammer.h` and must match shader-side constants.
-- A single `HammerRasterShadowPipeline` owns one shadow map per light in `Hammer::lights` (up to the max). Add lights with `Hammer::addLight(...)`; do not create one shadow pipeline per light.
+- `HammerRasterShadowPipeline` supports a maximum of `HAMMER_MAX_SHADOW_MAPS` shadowed lights (**64** by default). This is defined by `HAMMER_MAX_SHADOW_MAPS` in `Hammer.h` and **must** match shader-side `MAX_SHADOW_MAPS` (in `frag.frag`).
+- A single `HammerRasterShadowPipeline` instance owns one shadow map per light in `Hammer::lights` (up to the max). All `HammerPipeline`s that need shadow mapping share the same shadow pipeline instance — pass the same `HammerRasterShadowPipeline*` to every `HammerPipeline` constructor.
+- Add lights with `Hammer::addLight(...)`; do not create one shadow pipeline per light.
 - Shadow maps are rendered as a depth-only pre-pass. When shadows are disabled (`setEnabled(false)`), the pass still clears shadow maps to depth 1.0 so stale shadows are not sampled.
 - Unused shadow-map slots are bound to a 1x1 fallback depth texture cleared to 1.0 ("lit"/no shadow).
 

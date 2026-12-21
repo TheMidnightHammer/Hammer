@@ -36,9 +36,7 @@ int main() {
     std::string fPath = "shaders/frag.spv";
     
     // Converted to raw pointers
-    HammerPipeline* mainPipeline = new HammerPipeline(
-        Engine, vPath, fPath, false, true, nullptr
-    );
+    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, nullptr, nullptr, nullptr);
 
     HammerTexture* mainTexture = new HammerTexture(
         Engine, "textures/texture.png", HammerTextureFilter::Nearest

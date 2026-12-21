@@ -93,9 +93,9 @@ struct UniformBufferObject {
 
 // Maximum number of lights a HammerRasterShadowPipeline can shadow, and therefore
 // the maximum number of shadow maps it owns. Must match MAX_SHADOW_MAPS in shaders.
-constexpr uint32_t HAMMER_MAX_SHADOW_MAPS = 8;
+constexpr uint32_t HAMMER_MAX_SHADOW_MAPS = 64;
 
-// User light data (descriptor set 3, binding 0).
+// User light data (descriptor set 2, binding 0).
 // Design choice: lights are plain data; the engine does not impose a scene graph/light system.
 // Users pack an array of HammerLight into their own SSBO struct, so total light count is flexible.
 // Only the first HAMMER_MAX_SHADOW_MAPS lights get shadow maps from HammerRasterShadowPipeline.
@@ -453,11 +453,15 @@ private:
 // Descriptor set layout used by every HammerPipeline:
 //   set 0, binding 0: engine UBO (view, proj)
 //   set 1, binding 0: user texture (combined image sampler)
-//   set 2, binding 0: engine SSBO (reserved)
-//   set 3, binding 0: user light data SSBO (usually an array of HammerLight)
-//   set 4, binding 0: generic user SSBO
-//   set 5, bindings 0..N-1: shadow maps, one per light (only if a shadow pipeline was passed)
-//   set 5, binding N: light-space matrices for the shadow maps (N = HAMMER_MAX_SHADOW_MAPS)
+//   set 2, binding 0: user light data SSBO (usually an array of HammerLight)
+//   set 3, binding 0: generic user SSBO
+//   set 4, bindings 0..N-1: shadow maps, one per light (only if a shadow pipeline was passed)
+//   set 4, binding N: light-space matrices for the shadow maps (N = HAMMER_MAX_SHADOW_MAPS)
+//
+// IMPORTANT: targetSSBO, targetLightSSBO, and targetShadowPipeline have no
+// default value. All must be passed explicitly. If your fragment shader
+// declares set 4 bindings (shadow maps), targetShadowPipeline must be
+// non-null or pipeline creation will fail with VUID-VkGraphicsPipelineCreateInfo-layout-07988.
 class HammerPipeline {
 public:
     HammerPipeline(
@@ -467,8 +471,8 @@ public:
         bool wireframeMode,
         bool triangleRender2SideMode,
         HammerSSBO* targetSSBO,
-        HammerSSBO* targetLightSSBO = nullptr,
-        HammerRasterShadowPipeline* targetShadowPipeline = nullptr
+        HammerSSBO* targetLightSSBO,
+        HammerRasterShadowPipeline* targetShadowPipeline
     );
 
         // TODO:
@@ -492,11 +496,11 @@ public:
     Hammer* pHammer;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-    // Set 4: generic user SSBO. Use it for anything (unit data, material data...).
+    // Set 3: generic user SSBO. Use it for anything (unit data, material data...).
     HammerSSBO* pSSBO = nullptr;
-    // Set 3: user light SSBO. Typically an array of HammerLight inside a struct.
+    // Set 2: user light SSBO. Typically an array of HammerLight inside a struct.
     HammerSSBO* pLightSSBO = nullptr;
-    // Shadow maps are owned by the shadow pipeline and bound at set 5.
+    // Shadow maps are owned by the shadow pipeline and bound at set 4.
     HammerRasterShadowPipeline* pShadowPipeline = nullptr;
     // True when this pipeline's layout includes the shadow map set.
     bool hasShadowMapBinding = false;
