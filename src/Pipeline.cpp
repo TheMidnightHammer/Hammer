@@ -15,8 +15,9 @@ HammerPipeline::HammerPipeline(
     bool wireframeMode,
     bool triangleRender2SideMode,
     HammerSSBO* targetSSBO,
-    HammerSSBO* targetLightSSBO
-    ) : pHammer(engine), pSSBO(targetSSBO), pLightSSBO(targetLightSSBO) {
+    HammerSSBO* targetLightSSBO,
+    HammerRasterShadowPipeline* targetShadowPipeline
+    ) : pHammer(engine), pSSBO(targetSSBO), pLightSSBO(targetLightSSBO), pShadowPipeline(targetShadowPipeline) {
     
     createGraphicsPipeline(vertPath, fragPath,  wireframeMode, triangleRender2SideMode);
 }
@@ -139,27 +140,28 @@ void HammerPipeline::createGraphicsPipeline(
     pushConstantRange.size = sizeof(MeshPushConstants);
 
     // Fixed descriptor set layout. Every pipeline gets sets 0-4; set 5 only exists
-    // when a HammerRasterShadowPipeline was created before this pipeline.
+    // when a HammerRasterShadowPipeline was passed to this pipeline.
     //   set 0, binding 0 = engine UBO (view, proj)
     //   set 1, binding 0 = user texture (combined image sampler)
-    //   set 2, binding 0 = engine light data SSBO
+    //   set 2, binding 0 = engine SSBO (reserved)
     //   set 3, binding 0 = user light data SSBO (array of HammerLight)
     //   set 4, binding 0 = generic user SSBO
-    //   set 5, binding 0 = engine shadow map (combined image sampler, optional)
+    //   set 5, bindings 0..N-1 = shadow maps, one per light (combined image samplers)
+    //   set 5, binding N = light-space matrices for the shadow maps
     VkDescriptorSetLayout ssboLayout = pHammer->getSSBOSetLayout();
     std::vector<VkDescriptorSetLayout> setLayouts = {
         pHammer->getGlobalSetLayout(),   // set 0
         pHammer->getTextureSetLayout(),  // set 1
-        ssboLayout,                      // set 2: engine light data
+        ssboLayout,                      // set 2: engine SSBO (reserved)
         ssboLayout,                      // set 3: user light data
         ssboLayout                       // set 4: user custom data
     };
 
     hasShadowMapBinding = false;
     shadowSetIndex = 0;
-    if (pHammer->getShadowSetLayout() != VK_NULL_HANDLE) {
+    if (pShadowPipeline != nullptr) {
         shadowSetIndex = static_cast<uint32_t>(setLayouts.size()); // set 5
-        setLayouts.push_back(pHammer->getShadowSetLayout());
+        setLayouts.push_back(pShadowPipeline->getSetLayout());
         hasShadowMapBinding = true;
     }
 

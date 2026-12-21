@@ -139,23 +139,3 @@ void Hammer::createDescriptorSets() {
         vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
     }
 }
-
-void Hammer::createEngineLightData() {
-    // One SSBO per frame in flight. The shadow pipeline may not exist yet (or at
-    // all), so start with an identity light-space matrix.
-    HammerEngineLightData lightData{};
-    lightData.lightSpace = getLightSpaceMatrix();
-
-    engineLightSSBOs.clear();
-    engineLightSSBOs.resize(MAX_FRAMES_IN_FLIGHT, nullptr);
-    for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        engineLightSSBOs[i] = new HammerSSBO(this, &lightData, sizeof(HammerEngineLightData));
-    }
-}
-
-VkDescriptorSet Hammer::getEngineLightDescriptorSet(uint32_t frameIndex) {
-    if (engineLightSSBOs.empty()) {
-        return VK_NULL_HANDLE;
-    }
-    return engineLightSSBOs[frameIndex % engineLightSSBOs.size()]->getDescriptorSet();
-}

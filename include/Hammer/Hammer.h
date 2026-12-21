@@ -32,8 +32,9 @@
 #include "../../lib/tiny_obj_loader.h"
 #include "../../lib/stb_truetype.h"
 
-// do not use
-
+// Simple async logger used for offloading occasional log formatting/printing to a worker thread.
+// It is not wired into the engine internals by default; callers can instantiate it themselves.
+// Note: messages are queued as strings and flushed on destruction (worker joins in destructor).
 class HammerAsyncLogger {
 private:
     std::queue<std::string> logQueue;
@@ -51,11 +52,10 @@ public:
     void Log(const std::string& message);
 };
 
-// use it like this
+// Usage example:
 // std::string frameData = "X: " + std::to_string(posX) + 
 //                         " | Y: " + std::to_string(posY) + 
 //                         " | Z: " + std::to_string(posZ);
-
 // g_Logger.Log(frameData); 
 
 
@@ -82,23 +82,23 @@ public:
     float FPSTarget = 60.0f;
 };
 
+// Global per-frame UBO bound at set 0.
+// Design choice: std140-like alignment via alignas(16) keeps GLSL/Vulkan layout predictable.
+// `model` is currently carried in the UBO struct, but mesh transforms are passed via push constants.
 struct UniformBufferObject {
     alignas(16) glm::mat4 model;
     alignas(16) glm::mat4 view;
     alignas(16) glm::mat4 proj;
 };
 
-// Engine-owned light data (descriptor set 2, binding 0).
-// This is where engine-wide light state lives. Right now that is the light-space
-// matrix used by shadow-mapped shaders (it used to be a member of the UBO).
-// Extend this struct when the engine needs to expose more light data globally.
-struct HammerEngineLightData {
-    alignas(16) glm::mat4 lightSpace = glm::mat4(1.0f);
-};
+// Maximum number of lights a HammerRasterShadowPipeline can shadow, and therefore
+// the maximum number of shadow maps it owns. Must match MAX_SHADOW_MAPS in shaders.
+constexpr uint32_t HAMMER_MAX_SHADOW_MAPS = 8;
 
 // User light data (descriptor set 3, binding 0).
-// Put an array of these in your own SSBO struct; the array size is completely
-// up to you. There is no fixed maximum light count in Hammer.
+// Design choice: lights are plain data; the engine does not impose a scene graph/light system.
+// Users pack an array of HammerLight into their own SSBO struct, so total light count is flexible.
+// Only the first HAMMER_MAX_SHADOW_MAPS lights get shadow maps from HammerRasterShadowPipeline.
 struct HammerLight {
     // Use 0.0 - 1.0 range
     // Ambient: White at 20% intensity
@@ -114,6 +114,19 @@ struct HammerLight {
     alignas(16) glm::vec4 lightColor{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
+// Generic hook for work that has to be recorded before Hammer's main color pass
+// (a shadow pass, a depth prepass, a reflection pass...). Hammer does not know
+// what a hook renders; HammerRasterShadowPipeline implements it for shadows.
+// Design choice: keep pre-pass extension point small and Vulkan-command-buffer oriented.
+class HammerPrePass {
+public:
+    virtual ~HammerPrePass() = default;
+    virtual void recordPrePass(VkCommandBuffer commandBuffer, uint32_t frameIndex) = 0;
+};
+
+// Interleaved vertex format used by all built-in pipelines/mesh helpers.
+// Design choice: fixed layout (pos/color/uv/normal) keeps pipeline setup simple and predictable.
+// Tradeoff: no custom vertex layouts or per-mesh attribute compression.
 struct Vertex {
     glm::vec3 pos;
     glm::vec3 color;
@@ -128,7 +141,7 @@ struct Vertex {
     }
 
     static VkVertexInputBindingDescription getBindingDescription();
-    // Change array size from 3 to 4
+    // 4 attributes: position, color, texcoord, normal.
     static std::array<VkVertexInputAttributeDescription, 4> getAttributeDescriptions(); 
 };
 
@@ -139,11 +152,14 @@ class HammerPipeline;
 class HammerSSBO;
 class HammerFont;
 class HammerTexture;
+class HammerRasterShadowPipeline;
 
+// Push constants are used for per-draw data that changes frequently (model matrix, small flags).
+// This avoids per-mesh descriptor updates. `params.x` is reserved for receiveShadow (0/1).
 struct MeshPushConstants {
     glm::mat4 modelMatrix;
     glm::ivec4 params; // x = receiveShadow (0/1), y/z/w reserved
-}; // pass per-mesh data to shaders; extend params as needed
+};
 
 struct QueueFamilyIndices {
     std::optional<uint32_t> graphicsFamily;
@@ -371,6 +387,9 @@ struct ShadowPushConstants {
 
 class HammerMesh {
 public:
+    // A mesh owns its GPU vertex/index buffers and keeps a CPU copy (`vertexData`/`indexData`)
+    // so callers can mutate geometry and call syncVertexIndexBuffers().
+    // Note: pPipeline/pTexture are non-owning pointers; they must outlive the mesh while rendering.
     HammerMesh(Hammer* pHammer, 
                 HammerPipeline* pPipeline, 
                 HammerTexture* pTexture, 
@@ -380,14 +399,17 @@ public:
     
     ~HammerMesh();
 
+    // Render flags are consulted by both the main pass and shadow pre-pass.
     bool draw = true;
     bool castShadow = true;
     bool receiveShadow = true;
 
+    // Simple CPU-side transform state; converted to a model matrix at draw time.
     glm::vec3 position = glm::vec3(0.0f);
-    glm::vec3 rotation = glm::vec3(0.0f);
+    glm::vec3 rotation = glm::vec3(0.0f); // Euler angles in degrees (applied X, then Y, then Z)
     glm::vec3 scale    = glm::vec3(1.0f);
 
+    // Mutable CPU copy of mesh geometry. Call syncVertexIndexBuffers() after changing these.
     std::vector<Vertex> vertexData;
     std::vector<uint32_t> indexData;
 
@@ -431,10 +453,11 @@ private:
 // Descriptor set layout used by every HammerPipeline:
 //   set 0, binding 0: engine UBO (view, proj)
 //   set 1, binding 0: user texture (combined image sampler)
-//   set 2, binding 0: engine light data SSBO (HammerEngineLightData)
+//   set 2, binding 0: engine SSBO (reserved)
 //   set 3, binding 0: user light data SSBO (usually an array of HammerLight)
 //   set 4, binding 0: generic user SSBO
-//   set 5, binding 0: engine shadow map (only if a shadow pipeline exists)
+//   set 5, bindings 0..N-1: shadow maps, one per light (only if a shadow pipeline was passed)
+//   set 5, binding N: light-space matrices for the shadow maps (N = HAMMER_MAX_SHADOW_MAPS)
 class HammerPipeline {
 public:
     HammerPipeline(
@@ -444,7 +467,8 @@ public:
         bool wireframeMode,
         bool triangleRender2SideMode,
         HammerSSBO* targetSSBO,
-        HammerSSBO* targetLightSSBO = nullptr
+        HammerSSBO* targetLightSSBO = nullptr,
+        HammerRasterShadowPipeline* targetShadowPipeline = nullptr
     );
 
         // TODO:
@@ -472,18 +496,31 @@ public:
     HammerSSBO* pSSBO = nullptr;
     // Set 3: user light SSBO. Typically an array of HammerLight inside a struct.
     HammerSSBO* pLightSSBO = nullptr;
+    // Shadow maps are owned by the shadow pipeline and bound at set 5.
+    HammerRasterShadowPipeline* pShadowPipeline = nullptr;
     // True when this pipeline's layout includes the shadow map set.
     bool hasShadowMapBinding = false;
     uint32_t shadowSetIndex = 0;
 };
 
+// Per-light shadow projection settings used by HammerRasterShadowPipeline.
+struct HammerShadowSettings {
+    glm::vec3 target = glm::vec3(0.0f);
+    float orthoSize = 20.0f;
+    float nearPlane = 0.1f;
+    float farPlane = 100.0f;
+};
 
-// Dedicated depth-only pipeline for shadow-map rendering. It owns the shadow
-// render pass, depth textures, sampler, descriptor sets and the graphics
-// pipeline, so shadows no longer have to be initialized through Hammer.
-// The constructor mirrors HammerPipeline's rasterization inputs (minus the
-// fragment shader and SSBO, which a depth-only pass does not need).
-class HammerRasterShadowPipeline {
+// Depth-only pipeline for shadow-map rendering. A single instance owns one
+// shadow map per light added to Hammer (up to HAMMER_MAX_SHADOW_MAPS), plus the
+// shadow render pass, depth textures, sampler, descriptor sets and the graphics
+// pipeline. Nothing shadow-related lives in Hammer itself: the pipeline
+// registers as a HammerPrePass so Hammer::drawFrame() records it automatically.
+//
+// Call Hammer::addLight() to add lights; there is no need to create another
+// HammerRasterShadowPipeline per light. Destroy the pipeline before the Hammer
+// instance that created it.
+class HammerRasterShadowPipeline : public HammerPrePass {
 public:
     HammerRasterShadowPipeline(
         Hammer* pHammer,
@@ -493,7 +530,7 @@ public:
         uint32_t resolution = 2048
     );
 
-    ~HammerRasterShadowPipeline();
+    ~HammerRasterShadowPipeline() override;
 
     HammerRasterShadowPipeline(const HammerRasterShadowPipeline&) = delete;
     HammerRasterShadowPipeline& operator=(const HammerRasterShadowPipeline&) = delete;
@@ -501,15 +538,16 @@ public:
     void setEnabled(bool enabled) { shadowsEnabled = enabled && shadowResourcesReady; }
     bool isEnabled() const { return shadowsEnabled && shadowResourcesReady; }
 
-    void updateLightMatrix(const glm::vec3& lightPosition,
-                           const glm::vec3& target = glm::vec3(0.0f),
-                           float orthoSize = 20.0f,
-                           float nearPlane = 0.1f,
-                           float farPlane = 100.0f);
+    // Per-light shadow configuration. lightIndex matches Hammer::lights.
+    void setLightTarget(uint32_t lightIndex, const glm::vec3& target);
+    void setLightProjection(uint32_t lightIndex, float orthoSize,
+                            float nearPlane = 0.1f, float farPlane = 100.0f);
+    void setShadowSettings(uint32_t lightIndex, const HammerShadowSettings& settings);
+    HammerShadowSettings getShadowSettings(uint32_t lightIndex) const;
 
-    void record(VkCommandBuffer commandBuffer,
-                const std::vector<HammerMesh*>& meshes,
-                uint32_t frameIndex);
+    glm::mat4 getLightSpaceMatrix(uint32_t lightIndex) const;
+
+    void recordPrePass(VkCommandBuffer commandBuffer, uint32_t frameIndex) override;
 
     VkDescriptorSet getDescriptorSet(uint32_t frameIndex) const {
         if (shadowDescriptorSets.empty()) return VK_NULL_HANDLE;
@@ -518,21 +556,39 @@ public:
     VkDescriptorSetLayout getSetLayout() const { return shadowSetLayout; }
     VkRenderPass getRenderPass() const { return shadowRenderPass; }
     uint32_t getResolution() const { return shadowMapResolution; }
-    glm::mat4 getLightSpaceMatrix() const { return lightSpaceMatrix; }
+    uint32_t getShadowMapCount() const { return static_cast<uint32_t>(shadowMaps.size()); }
 
     Hammer* pHammer;
     VkPipeline graphicsPipeline = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 
 private:
+    // Per-light shadow map. One image per frame in flight.
+    struct ShadowMap {
+        std::vector<VkImage> images;
+        std::vector<VkDeviceMemory> imageMemories;
+        std::vector<VkImageView> imageViews;
+        std::vector<VkFramebuffer> framebuffers;
+    };
+
     void createResources();
     void createRenderPass();
     void createSampler();
     void createDescriptorSetLayout();
+    void createFallbackShadowMap();
+    void createLightMatrixBuffers();
+    void createDescriptorSets();
     void createPipeline(const std::string& vertPath,
                         bool wireframeMode,
                         bool triangleRender2SideMode);
+    void syncShadowMaps();
+    void createShadowMap(uint32_t index);
+    void destroyShadowMap(ShadowMap& shadowMap);
+    void updateDescriptorSets();
     void destroyResources();
+
+    glm::mat4 computeLightSpaceMatrix(const glm::vec3& lightPosition,
+                                      const HammerShadowSettings& settings) const;
 
     bool shadowsEnabled = false;
     bool shadowResourcesReady = false;
@@ -540,25 +596,38 @@ private:
     float shadowDepthBiasConstant = 1.5f;
     float shadowDepthBiasSlope = 2.0f;
 
-    // Per-frame-in-flight resources to avoid GPU hazards when MAX_FRAMES_IN_FLIGHT > 1.
-    std::vector<VkImage> shadowImages;
-    std::vector<VkDeviceMemory> shadowImageMemories;
-    std::vector<VkImageView> shadowImageViews;
-    std::vector<VkFramebuffer> shadowFramebuffers;
+    // One shadow map per light, created/removed as Hammer::lights changes.
+    std::vector<ShadowMap> shadowMaps;
+    // Parallel to shadowMaps.
+    std::vector<HammerShadowSettings> shadowSettings;
+    std::vector<glm::mat4> lightSpaceMatrices;
+
+    // 1x1 depth image bound to unused shadow map slots.
+    VkImage fallbackImage = VK_NULL_HANDLE;
+    VkDeviceMemory fallbackImageMemory = VK_NULL_HANDLE;
+    VkImageView fallbackImageView = VK_NULL_HANDLE;
+
+    // Per-frame storage buffers holding the light-space matrices.
+    std::vector<VkBuffer> lightMatrixBuffers;
+    std::vector<VkDeviceMemory> lightMatrixBufferMemories;
+    std::vector<void*> lightMatrixBuffersMapped;
+
     std::vector<VkDescriptorSet> shadowDescriptorSets;
 
     VkSampler shadowSampler = VK_NULL_HANDLE;
     VkRenderPass shadowRenderPass = VK_NULL_HANDLE;
     VkDescriptorSetLayout shadowSetLayout = VK_NULL_HANDLE;
-
-    glm::mat4 lightSpaceMatrix = glm::mat4(1.0f);
 };
 
 
 class Hammer {
 public:
 
+    // Design choice: Hammer is a single "engine context" object that owns the window, Vulkan core,
+    // frame loop primitives, and the active mesh draw list. This keeps the API small for demos,
+    // at the cost of being less modular than a multi-pass/multi-renderer architecture.
     Hammer(HammerInfo info) {
+        // Copy config into runtime state. (Note: isFullscreen is not currently applied here; see APINotes.md.)
         this->windowWidth = info.windowWidth;
         this->windowHeight = info.windowHeight;
         this->windowName = info.windowName;
@@ -566,7 +635,7 @@ public:
         this->mouseLock = info.mouseLock;
         this->cameraSpeed = info.cameraSpeed;
         this->renderDistance = info.renderDistance;
-        this->setMaxBufferSize(info.stagingBufferSize); // 16 mb of staging size
+        this->setMaxBufferSize(info.stagingBufferSize); // allocates/recreates shared staging buffers
         this->setFPSTarget(info.FPSTarget);
     }
 
@@ -583,13 +652,15 @@ public:
     glm::vec3 cameraFront = glm::vec3(0.0f, 0.0f, -1.0f);   // Forward direction
     glm::vec3 cameraUp = glm::vec3(0.0f, 1.0f, 0.0f);       // Up direction
 
+    // Render list (owned by Hammer when added via addMeshRenderer/removeMeshRenderer/cleanup).
+    // Public for simplicity/debugging; callers may inspect it but should be careful when mutating.
     std::vector<HammerMesh*> meshes;
 
-    GLFWwindow* window; // GLFW window
+    GLFWwindow* window; // GLFW window (created by initWindow)
 
     GLFWmonitor* targetMonitor = nullptr;
 
-    // system info
+    // Cached GPU/driver info populated during physical device selection (useful for diagnostics/UI).
     std::string windowName = "Hammer";
     std::string GPUName = "NONE SELECTED";
     std::string driverName = "NONE SELECTED";
@@ -610,18 +681,19 @@ public:
     float getFPSTarget();
     float getFrameMSTarget();
 
-    // init functions
+    // Initialization. Order matters: initWindow() -> initVulkan() -> (optional InitImgui()).
     void InitImgui();
-    void initWindow(); // GLFW window init
-    void initVulkan(); // vulkan init
+    void initWindow(); // create GLFW window + input callbacks
+    void initVulkan(); // create Vulkan instance/device/swapchain/render resources
 
-    // rendering functions
+    // Rendering / frame loop helpers.
+    // Typical demo loop uses updateFrameTimeStart() + input/camera updates + drawFrame() + updateFrameTimeEnd().
     void drawPassStart();
-    void addMeshRenderer(HammerMesh* mesh);
+    void addMeshRenderer(HammerMesh* mesh); // transfers mesh ownership to Hammer
     void drawPassEnd();
-    void drawFrame(); // function to call a new frame
+    void drawFrame(); // records and submits one frame (includes pre-passes and main pass)
     void updateFrameTimeStart();
-    void removeMeshRenderer(int index);
+    void removeMeshRenderer(int index); // removes from draw list and deletes the mesh
 
 
     void cleanup(); // engine clean up.
@@ -639,36 +711,33 @@ public:
 
     void setMaxBufferSize(VkDeviceSize size);
 
-    // Shadow mapping. The shadow pipeline is created by constructing a
-    // HammerRasterShadowPipeline; there is no engine-side initShadows() entry
-    // point anymore. These helpers forward to the registered shadow pipeline.
-    void updateShadowLightMatrix(const glm::vec3& lightPosition,
-                                 const glm::vec3& target = glm::vec3(0.0f),
-                                 float orthoSize = 20.0f,
-                                 float nearPlane = 0.1f,
-                                 float farPlane = 100.0f);
-    void setShadowsEnabled(bool enabled) {
-        if (shadowPipeline != nullptr) shadowPipeline->setEnabled(enabled);
-    }
-    bool isShadowsEnabled() const {
-        return shadowPipeline != nullptr && shadowPipeline->isEnabled();
-    }
-    VkDescriptorSet getShadowDescriptorSet(uint32_t frameIndex) const {
-        if (shadowPipeline == nullptr) return VK_NULL_HANDLE;
-        return shadowPipeline->getDescriptorSet(frameIndex);
-    }
-    VkDescriptorSetLayout getShadowSetLayout() const {
-        return shadowPipeline != nullptr ? shadowPipeline->getSetLayout() : VK_NULL_HANDLE;
-    }
-    glm::mat4 getLightSpaceMatrix() const {
-        return shadowPipeline != nullptr ? shadowPipeline->getLightSpaceMatrix() : glm::mat4(1.0f);
-    }
-    HammerRasterShadowPipeline* getShadowPipeline() const { return shadowPipeline; }
+    // Lights are plain data stored on the engine for convenience. Rendering/shadowing code reads them.
+    // Shadow maps are owned by HammerRasterShadowPipeline instances (not by Hammer).
+    // The engine also owns a GPU SSBO that mirrors `lights` so shaders can read them
+    // without the user manually creating/updating a separate light SSBO.
+    std::vector<HammerLight> lights;
+    size_t addLight(const HammerLight& light);
+    void removeLight(size_t index);
+    HammerLight* getLight(size_t index);
+    const HammerLight* getLight(size_t index) const;
+
+    // Returns the engine-managed light SSBO (contains the contents of `lights`).
+    // Created/updated automatically; may be null if no lights have been added yet.
+    HammerSSBO* getLightSSBO() { return lightSSBO; }
+    // Syncs the engine-managed light SSBO with the current `lights` vector.
+    // Called automatically each frame, but can be called manually if needed.
+    void syncLightSSBO();
+
+    // Generic pre-pass hooks (HammerRasterShadowPipeline registers itself here).
+    // Hammer does not own hook pointers; callers control hook lifetime.
+    void addPrePass(HammerPrePass* pass);
+    void removePrePass(HammerPrePass* pass);
 
 
 
 
-    // functions which the users should not call
+    // Internal/helper Vulkan utilities exposed publicly for engine component classes.
+    // These are not the primary "game/app" API surface; prefer higher-level Hammer types when possible.
 
     void createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, VkBuffer& buffer, VkDeviceMemory& bufferMemory);
 
@@ -730,10 +799,15 @@ public:
         return SSBOSetLayout;
     }
 
-    // Engine-owned light data descriptor set (set 2). Bound automatically by meshes.
-    VkDescriptorSet getEngineLightDescriptorSet(uint32_t frameIndex);
+    VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features);
 
-    // used for updating buffers super fast and avoiding buffer creating overhead
+    VkFormat findDepthFormat();
+
+    bool hasStencilComponent(VkFormat format);
+
+    // Shared staging buffers reused for mesh/buffer uploads to avoid per-upload allocation overhead.
+    // Sizing is controlled by HammerInfo::stagingBufferSize / setMaxBufferSize().
+    // Limitation: update paths assume the upload fits in these buffers.
     VkBuffer stagingBuffer = VK_NULL_HANDLE;
     VkDeviceMemory stagingBufferMemory = VK_NULL_HANDLE;
     VkDeviceSize stagingBufferSize = 0;
@@ -799,10 +873,6 @@ private:
 	std::vector<VkDeviceMemory> uniformBuffersMemory;
 	std::vector<void*> uniformBuffersMapped;
 
-    // Engine-owned light data SSBOs (set 2). One per frame in flight so the
-    // CPU can update the light-space matrix without racing the GPU.
-    std::vector<HammerSSBO*> engineLightSSBOs;
-
 	VkDescriptorPool descriptorPool;
 	std::vector<VkDescriptorSet> descriptorSets;
 
@@ -815,14 +885,11 @@ private:
 	std::vector<VkFence> inFlightFences;
 	uint32_t currentFrame = 0;
 
-    // Shadow pipeline registered by HammerRasterShadowPipeline. The pipeline
-    // object owns all shadow resources; Hammer only forwards to it.
-    HammerRasterShadowPipeline* shadowPipeline = nullptr;
+    // Pre-pass hooks (for example HammerRasterShadowPipeline). Not owned.
+    std::vector<HammerPrePass*> prePasses;
 
-    void registerShadowPipeline(HammerRasterShadowPipeline* pipeline);
-    void unregisterShadowPipeline(HammerRasterShadowPipeline* pipeline);
-
-    friend class HammerRasterShadowPipeline;
+    // Engine-owned SSBO that mirrors `lights`. Lazily created on first sync.
+    HammerSSBO* lightSSBO = nullptr;
 
     double previousTime = glfwGetTime();
     int frameCount = 0;
@@ -871,15 +938,6 @@ private:
 
     void createDepthResources();
 
-    VkFormat findSupportedFormat(const std::vector<VkFormat>& candidates, VkImageTiling tiling, VkFormatFeatureFlags features);
-
-    VkFormat findDepthFormat();
-
-    bool hasStencilComponent(VkFormat format);
-
-    // Shadow mapping internals
-    void recordShadowPass(VkCommandBuffer commandBuffer);
-
     void createTextureImage();
 
     void createTextureSampler();
@@ -889,8 +947,6 @@ private:
     void createIndexBuffer();
 
     void createUniformBuffers();
-
-    void createEngineLightData();
 
     void createDescriptorPool();
 

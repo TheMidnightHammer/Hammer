@@ -11,6 +11,17 @@
 #include "../lib/imgui/imgui.h"
 #include "../lib/imgui/imgui_impl_vulkan.h"
 
+/*
+ * EngineCommands.cpp
+ * Command buffer recording/submission, synchronization, and per-frame UBO update.
+ *
+ * Frame flow (single queue):
+ * - record pre-pass hooks (e.g. shadow maps) before the main render pass
+ * - render all meshes in one main pass
+ * - submit and present
+ * Synchronization favors correctness/simplicity (fences + vkQueueWaitIdle in helpers).
+ */
+
 void Hammer::createCommandPool() {
     QueueFamilyIndices queueFamilyIndices = findQueueFamilies(physicalDevice);
 
@@ -46,10 +57,17 @@ void Hammer::recordCommandBuffer(VkCommandBuffer commandBuffer, uint32_t imageIn
         throw std::runtime_error("failed to begin recording command buffer!");
     }
 
-    // Phase 1: shadow pass (depth-only). Renders shadow casters into the shadow map.
-    recordShadowPass(commandBuffer);
+    // Phase 1: pre-pass hooks (for example the shadow pass, which renders
+    // shadow casters into one shadow map per light).
+    // Hooks run before the main pass so their outputs (like shadow maps) are ready to sample.
+    for (HammerPrePass* pass : prePasses) {
+        if (pass != nullptr) {
+            pass->recordPrePass(commandBuffer, currentFrame);
+        }
+    }
 
     // Phase 2: main color pass.
+    // The engine uses a single forward-style pass and draws every mesh in the mesh list.
     VkRenderPassBeginInfo renderPassInfo{};
     renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     renderPassInfo.renderPass = renderPass;
@@ -153,13 +171,6 @@ void Hammer::updateUniformBuffer(uint32_t currentImage) {
     ubo.view = view;
 
     memcpy(uniformBuffersMapped[currentImage], &ubo, sizeof(ubo));
-
-    // Engine light data lives in set 2 (SSBO), not in the UBO.
-    if (!engineLightSSBOs.empty()) {
-        HammerEngineLightData lightData{};
-        lightData.lightSpace = getLightSpaceMatrix();
-        engineLightSSBOs[currentImage % engineLightSSBOs.size()]->updateData(&lightData, sizeof(HammerEngineLightData));
-    }
 }
 
 void Hammer::drawFrame() {
@@ -187,6 +198,12 @@ void Hammer::drawFrame() {
     }
 
     imagesInFlight[imageIndex] = inFlightFences[currentFrame];
+
+    if (!lights.empty()){
+        // Keep the engine-managed light SSBO in sync with the current light list.
+        syncLightSSBO();
+    }
+    
 
     updateUniformBuffer(currentFrame);
 

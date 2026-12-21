@@ -40,24 +40,14 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->pipelineLayout, 1, 1, &pTexture->descriptorSet, 0, nullptr);
         }
 
-        // Set 2: engine-owned light data (light-space matrix, etc.).
-        VkDescriptorSet engineLightSet = pHammer->getEngineLightDescriptorSet(currentFrame);
-        if (engineLightSet != VK_NULL_HANDLE) {
-            vkCmdBindDescriptorSets(
-                commandBuffer,
-                VK_PIPELINE_BIND_POINT_GRAPHICS,
-                pPipeline->pipelineLayout,
-                2,
-                1,
-                &engineLightSet,
-                0,
-                nullptr
-            );
+        // Set 3: light data. Prefer an explicit pipeline light SSBO, otherwise use
+        // the engine-managed SSBO that mirrors Hammer::lights.
+        HammerSSBO* lightSSBO = pPipeline->pLightSSBO;
+        if (lightSSBO == nullptr) {
+            lightSSBO = pHammer->getLightSSBO();
         }
-
-        // Set 3: user light data (usually an array of HammerLight).
-        if (pPipeline->pLightSSBO != nullptr && pPipeline->pLightSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
-            VkDescriptorSet lightDescriptorSet = pPipeline->pLightSSBO->getDescriptorSet();
+        if (lightSSBO != nullptr && lightSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
+            VkDescriptorSet lightDescriptorSet = lightSSBO->getDescriptorSet();
             vkCmdBindDescriptorSets(
                 commandBuffer,
                 VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -85,10 +75,11 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
             );
         }
 
-        // Bind shadow map when this pipeline was created with a shadow set layout.
-        // The descriptor set is per-frame to match the per-frame shadow map image.
-        if (pPipeline->hasShadowMapBinding) {
-            VkDescriptorSet shadowSet = pHammer->getShadowDescriptorSet(currentFrame);
+        // Bind the shadow maps (all lights live in one set) when this pipeline
+        // was created with a shadow pipeline. The descriptor set is per-frame to
+        // match the per-frame shadow map images.
+        if (pPipeline->hasShadowMapBinding && pPipeline->pShadowPipeline != nullptr) {
+            VkDescriptorSet shadowSet = pPipeline->pShadowPipeline->getDescriptorSet(currentFrame);
             if (shadowSet != VK_NULL_HANDLE) {
                 vkCmdBindDescriptorSets(
                     commandBuffer,

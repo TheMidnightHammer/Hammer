@@ -31,9 +31,9 @@ int main() {
     Engine->initWindow();
     Engine->initVulkan();
 
-    // Create the shadow pipeline (depth-only pass + shadow map resources).
+    // Create the shadow pipeline (depth-only pass + one shadow map per light).
     // Must be created after initVulkan() and before pipelines that sample the shadow map.
-    // The engine owns and destroys this pipeline during cleanup().
+    // You own it: destroy it before Engine->cleanup().
     HammerRasterShadowPipeline* shadowPipeline = new HammerRasterShadowPipeline(
         Engine,
         "shaders/shadow_vert.spv",
@@ -42,30 +42,31 @@ int main() {
         4096   // shadow map resolution
     );
 
+    // Adding a light is all it takes: the shadow pipeline creates a shadow map
+    // for every light, so there is no need for a second shadow pipeline.
+    HammerLight whiteLight;
+    whiteLight.ambientLightColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.12f);
+    whiteLight.lightPosition = glm::vec3(-6.0f, 6.0f, 0.0f);
+    whiteLight.lightColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
+    Engine->addLight(whiteLight);
+
+    HammerLight blueLight;
+    blueLight.ambientLightColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.12f);
+    blueLight.lightPosition = glm::vec3(6.0f, 6.0f, 0.0f);
+    blueLight.lightColor = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+    Engine->addLight(blueLight);
+
+    // Optional per-light shadow tuning. Defaults are 20 / 0.1 / 100.
+    shadowPipeline->setLightTarget(0, glm::vec3(0.0f));
+    shadowPipeline->setLightProjection(0, 20.0f, 0.1f, 60.0f);
+    shadowPipeline->setLightTarget(1, glm::vec3(0.0f));
+    shadowPipeline->setLightProjection(1, 20.0f, 0.1f, 60.0f);
+
     Engine->cameraPosition = glm::vec3(8.0f, 8.0f, 16.0f);
     Engine->cameraFront = glm::normalize(glm::vec3(-0.3f, -0.4f, -1.0f));
 
     std::string vPath = "shaders/vert.spv";
     std::string fPath = "shaders/frag.spv";
-
-    // Set 3 is the user light SSBO. The array size is chosen by the user;
-    // Hammer does not impose a fixed maximum light count.
-    struct SceneLights {
-        HammerLight lights[2];
-    };
-
-    SceneLights sceneLights{};
-    sceneLights.lights[0].ambientLightColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.12f);
-    sceneLights.lights[0].lightPosition = glm::vec3(5.0f, 8.0f, 5.0f);
-    sceneLights.lights[0].lightColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
-
-    // A second, dimmer and cooler light to show off user-defined light arrays.
-    sceneLights.lights[1].ambientLightColor = glm::vec4(0.0f);
-    sceneLights.lights[1].lightPosition = glm::vec3(-6.0f, 5.0f, -4.0f);
-    sceneLights.lights[1].lightColor = glm::vec4(0.25f, 0.35f, 0.6f, 0.7f);
-
-    VkDeviceSize lightBufferSize = sizeof(SceneLights);
-    HammerSSBO* lightSSBO = new HammerSSBO(Engine, &sceneLights, lightBufferSize);
 
     // Set 4 is a generic user SSBO. This demo only uses it for a simple tint,
     // but it can hold anything (RTS unit data, material parameters, ...).
@@ -76,8 +77,10 @@ int main() {
     UserData userData{};
     HammerSSBO* userSSBO = new HammerSSBO(Engine, &userData, sizeof(UserData));
 
-    // Constructor order for SSBOs: generic set 4 first, then user lights for set 3.
-    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, userSSBO, lightSSBO);
+    // Lights are added to the engine (Engine->addLight) and the engine-managed
+    // light SSBO is synced/bound automatically. No manual light SSBO needed.
+    // Pass nullptr for the light SSBO to use the engine-managed one.
+    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, nullptr, nullptr, shadowPipeline);
 
     HammerModel model("model/teapotFixed.obj");
 
@@ -105,12 +108,6 @@ int main() {
     ground->receiveShadow = true;    // but it should receive shadows
     Engine->meshes.push_back(ground);
 
-    HammerAsyncLogger logger;
-
-    bool movingLight = true;
-    bool shadowsOn = true;
-    bool key1Prev = false, key2Prev = false, key3Prev = false, keyLPrev = false;
-
     Engine->drawPassStart();
     while (!glfwWindowShouldClose(Engine->window)) {
         Engine->updateFrameTimeStart();
@@ -120,26 +117,15 @@ int main() {
         auto currentTime = std::chrono::high_resolution_clock::now();
         float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
         
-        if (movingLight) {
-            float radius = 8.0f;
-            sceneLights.lights[0].lightPosition = glm::vec3(
-                radius * cos(time),
-                8.0f + 2.0f * sin(time * 0.7f),
-                radius * sin(time)
-            );
-        }
-
-        // Update shadow matrix to follow the light (directional/spot-like orthographic projection).
-        // The target is the scene center; ortho size covers the demo scene.
-        shadowPipeline->updateLightMatrix(
-            sceneLights.lights[0].lightPosition, // light position
-            glm::vec3(0.0f, 0.0f, 0.0f),   // look-at target
-            20.0f,                         // ortho half-size
-            0.1f,                          // near
-            60.0f                          // far
+        float radius = 8.0f;
+        Engine->getLight(0)->lightPosition = glm::vec3(
+            radius * cos(time),
+            8.0f + 2.0f * sin(time * 0.7f),
+            radius * sin(time)
         );
 
-        lightSSBO->updateData(&sceneLights, lightBufferSize);
+        // The engine syncs its light SSBO each frame, so mutating lights via
+        // Engine->getLight() is all that's needed.
 
         Engine->updateCameraDefault3D();
         Engine->drawFrame(); 
@@ -147,11 +133,12 @@ int main() {
     }
     Engine->drawPassEnd();
 
-    // Clean up allocated resources
+    // Clean up allocated resources. The main pipeline references the shadow
+    // set layout, so it must be destroyed before the shadow pipeline.
     delete mainPipeline;
+    delete shadowPipeline;
     delete dirtTexture;
     delete whiteTexture;
-    delete lightSSBO;
     delete userSSBO;
     // meshes (myMesh1, ground) are cleaned up inside Engine::cleanup()
 

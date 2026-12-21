@@ -11,7 +11,46 @@
 #include <array>
 #include <vector>
 #include <string>
+#include <algorithm>
 #include <cmath>
+#include <cstring>
+
+namespace {
+
+// Transition a depth image to the layout used both as render pass initial/final
+// layout and as the sampled layout in the main pass.
+void transitionDepthToReadOnly(Hammer* pHammer, VkImage image, VkFormat depthFormat) {
+    VkCommandBuffer cmd = pHammer->beginSingleTimeCommands();
+
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (pHammer->hasStencilComponent(depthFormat)) {
+        barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    barrier.subresourceRange.baseMipLevel = 0;
+    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.baseArrayLayer = 0;
+    barrier.subresourceRange.layerCount = 1;
+    barrier.srcAccessMask = 0;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+
+    vkCmdPipelineBarrier(
+        cmd,
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+        0, 0, nullptr, 0, nullptr, 1, &barrier
+    );
+
+    pHammer->endSingleTimeCommands(cmd);
+}
+
+} // namespace
 
 HammerRasterShadowPipeline::HammerRasterShadowPipeline(
     Hammer* engine,
@@ -29,12 +68,10 @@ HammerRasterShadowPipeline::HammerRasterShadowPipeline(
     if (pHammer->getDevice() == VK_NULL_HANDLE) {
         throw std::runtime_error("HammerRasterShadowPipeline: Vulkan device is not initialized. Call initVulkan() first.");
     }
-    if (pHammer->shadowPipeline != nullptr) {
-        throw std::runtime_error("HammerRasterShadowPipeline: a shadow pipeline already exists for this Hammer instance");
-    }
 
     shadowMapResolution = resolution;
-    lightSpaceMatrix = glm::mat4(1.0f);
+    shadowSettings.assign(HAMMER_MAX_SHADOW_MAPS, HammerShadowSettings{});
+    lightSpaceMatrices.assign(HAMMER_MAX_SHADOW_MAPS, glm::mat4(1.0f));
 
     try {
         createResources();
@@ -47,7 +84,7 @@ HammerRasterShadowPipeline::HammerRasterShadowPipeline(
     shadowResourcesReady = true;
     shadowsEnabled = true;
 
-    pHammer->registerShadowPipeline(this);
+    pHammer->addPrePass(this);
 }
 
 HammerRasterShadowPipeline::~HammerRasterShadowPipeline() {
@@ -60,18 +97,44 @@ HammerRasterShadowPipeline::~HammerRasterShadowPipeline() {
         destroyResources();
     }
 
-    pHammer->unregisterShadowPipeline(this);
+    pHammer->removePrePass(this);
 }
 
-void HammerRasterShadowPipeline::updateLightMatrix(const glm::vec3& lightPosition,
-                                                   const glm::vec3& target,
-                                                   float orthoSize,
-                                                   float nearPlane,
-                                                   float farPlane) {
-    // Directional-light style orthographic projection. This is a good default for a
-    // lightweight engine and works well with a single shadow map.
-    // The caller can update this every frame for a moving light.
-    glm::mat4 lightProjection = glm::ortho(-orthoSize, orthoSize, -orthoSize, orthoSize, nearPlane, farPlane);
+void HammerRasterShadowPipeline::setLightTarget(uint32_t lightIndex, const glm::vec3& target) {
+    if (lightIndex >= shadowSettings.size()) return;
+    shadowSettings[lightIndex].target = target;
+}
+
+void HammerRasterShadowPipeline::setLightProjection(uint32_t lightIndex, float orthoSize,
+                                                    float nearPlane, float farPlane) {
+    if (lightIndex >= shadowSettings.size()) return;
+    shadowSettings[lightIndex].orthoSize = orthoSize;
+    shadowSettings[lightIndex].nearPlane = nearPlane;
+    shadowSettings[lightIndex].farPlane = farPlane;
+}
+
+void HammerRasterShadowPipeline::setShadowSettings(uint32_t lightIndex, const HammerShadowSettings& settings) {
+    if (lightIndex >= shadowSettings.size()) return;
+    shadowSettings[lightIndex] = settings;
+}
+
+HammerShadowSettings HammerRasterShadowPipeline::getShadowSettings(uint32_t lightIndex) const {
+    if (lightIndex >= shadowSettings.size()) return HammerShadowSettings{};
+    return shadowSettings[lightIndex];
+}
+
+glm::mat4 HammerRasterShadowPipeline::getLightSpaceMatrix(uint32_t lightIndex) const {
+    if (lightIndex >= lightSpaceMatrices.size()) return glm::mat4(1.0f);
+    return lightSpaceMatrices[lightIndex];
+}
+
+glm::mat4 HammerRasterShadowPipeline::computeLightSpaceMatrix(const glm::vec3& lightPosition,
+                                                              const HammerShadowSettings& settings) const {
+    glm::mat4 lightProjection = glm::ortho(
+        -settings.orthoSize, settings.orthoSize,
+        -settings.orthoSize, settings.orthoSize,
+        settings.nearPlane, settings.farPlane
+    );
 
     // Match Vulkan clip-space Y direction.
     lightProjection[1][1] *= -1.0f;
@@ -88,118 +151,27 @@ void HammerRasterShadowPipeline::updateLightMatrix(const glm::vec3& lightPositio
 
     glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
     // Avoid degenerate up vector if light is directly above/below target.
-    glm::vec3 dir = glm::normalize(target - lightPosition);
+    glm::vec3 dir = glm::normalize(settings.target - lightPosition);
     if (std::abs(glm::dot(dir, up)) > 0.99f) {
         up = glm::vec3(0.0f, 0.0f, 1.0f);
     }
 
-    glm::mat4 lightView = glm::lookAt(lightPosition, target, up);
-    lightSpaceMatrix = lightProjection * lightView;
+    glm::mat4 lightView = glm::lookAt(lightPosition, settings.target, up);
+    return lightProjection * lightView;
 }
 
 void HammerRasterShadowPipeline::createResources() {
     createRenderPass();
     createSampler();
     createDescriptorSetLayout();
+    createFallbackShadowMap();
+    createLightMatrixBuffers();
+    createDescriptorSets();
 
-    // Per-frame-in-flight shadow resources (image/view/framebuffer/descriptor set).
-    // This avoids updating a descriptor set that may still be in use by a previous frame.
-    shadowImages.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
-    shadowImageMemories.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
-    shadowImageViews.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
-    shadowFramebuffers.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
-    shadowDescriptorSets.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
-
-    const VkFormat depthFormat = pHammer->findDepthFormat();
-
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        pHammer->createImage(
-            shadowMapResolution,
-            shadowMapResolution,
-            1,
-            depthFormat,
-            VK_IMAGE_TILING_OPTIMAL,
-            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-            shadowImages[i],
-            shadowImageMemories[i]
-        );
-
-        shadowImageViews[i] = pHammer->createImageView(shadowImages[i], depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, 1);
-
-        // Transition shadow depth image to the layout expected by both the shadow pass
-        // (initialLayout) and the main pass sampler.
-        {
-            VkCommandBuffer cmd = pHammer->beginSingleTimeCommands();
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = shadowImages[i];
-            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            if (pHammer->hasStencilComponent(depthFormat)) {
-                barrier.subresourceRange.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
-            }
-            barrier.subresourceRange.baseMipLevel = 0;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.baseArrayLayer = 0;
-            barrier.subresourceRange.layerCount = 1;
-            barrier.srcAccessMask = 0;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
-            vkCmdPipelineBarrier(
-                cmd,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &barrier
-            );
-            pHammer->endSingleTimeCommands(cmd);
-        }
-
-        VkFramebufferCreateInfo framebufferInfo{};
-        framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-        framebufferInfo.renderPass = shadowRenderPass;
-        framebufferInfo.attachmentCount = 1;
-        framebufferInfo.pAttachments = &shadowImageViews[i];
-        framebufferInfo.width = shadowMapResolution;
-        framebufferInfo.height = shadowMapResolution;
-        framebufferInfo.layers = 1;
-
-        if (vkCreateFramebuffer(pHammer->getDevice(), &framebufferInfo, nullptr, &shadowFramebuffers[i]) != VK_SUCCESS) {
-            throw std::runtime_error("failed to create shadow framebuffer!");
-        }
-    }
-
-    // Allocate and write per-frame descriptor sets.
-    std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, shadowSetLayout);
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = pHammer->getDescriptorPool();
-    allocInfo.descriptorSetCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
-    allocInfo.pSetLayouts = layouts.data();
-
-    if (vkAllocateDescriptorSets(pHammer->getDevice(), &allocInfo, shadowDescriptorSets.data()) != VK_SUCCESS) {
-        throw std::runtime_error("failed to allocate shadow descriptor sets!");
-    }
-
-    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-        VkDescriptorImageInfo imageInfo{};
-        imageInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-        imageInfo.imageView = shadowImageViews[i];
-        imageInfo.sampler = shadowSampler;
-
-        VkWriteDescriptorSet descriptorWrite{};
-        descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        descriptorWrite.dstSet = shadowDescriptorSets[i];
-        descriptorWrite.dstBinding = 0;
-        descriptorWrite.dstArrayElement = 0;
-        descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        descriptorWrite.descriptorCount = 1;
-        descriptorWrite.pImageInfo = &imageInfo;
-
-        vkUpdateDescriptorSets(pHammer->getDevice(), 1, &descriptorWrite, 0, nullptr);
-    }
+    // Create a shadow map for every light that already exists, then make sure
+    // the descriptor sets point at valid images (fallback when there are none).
+    syncShadowMaps();
+    updateDescriptorSets();
 }
 
 void HammerRasterShadowPipeline::createRenderPass() {
@@ -286,20 +258,125 @@ void HammerRasterShadowPipeline::createSampler() {
 }
 
 void HammerRasterShadowPipeline::createDescriptorSetLayout() {
-    VkDescriptorSetLayoutBinding samplerLayoutBinding{};
-    samplerLayoutBinding.binding = 0;
-    samplerLayoutBinding.descriptorCount = 1;
-    samplerLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    samplerLayoutBinding.pImmutableSamplers = nullptr;
-    samplerLayoutBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    // bindings 0..HAMMER_MAX_SHADOW_MAPS-1: one shadow map sampler per light
+    // binding HAMMER_MAX_SHADOW_MAPS: light-space matrices for those shadow maps
+    //
+    // Each shadow map is a separate binding (instead of an array of samplers) so
+    // shaders never have to index a sampler array dynamically, which some
+    // drivers fail to compile.
+    std::vector<VkDescriptorSetLayoutBinding> bindings(HAMMER_MAX_SHADOW_MAPS + 1);
+
+    for (uint32_t i = 0; i < HAMMER_MAX_SHADOW_MAPS; i++) {
+        bindings[i].binding = i;
+        bindings[i].descriptorCount = 1;
+        bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[i].pImmutableSamplers = nullptr;
+        bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+
+    VkDescriptorSetLayoutBinding& lightMatrixBinding = bindings[HAMMER_MAX_SHADOW_MAPS];
+    lightMatrixBinding.binding = HAMMER_MAX_SHADOW_MAPS;
+    lightMatrixBinding.descriptorCount = 1;
+    lightMatrixBinding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    lightMatrixBinding.pImmutableSamplers = nullptr;
+    lightMatrixBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
     VkDescriptorSetLayoutCreateInfo layoutInfo{};
     layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &samplerLayoutBinding;
+    layoutInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+    layoutInfo.pBindings = bindings.data();
 
     if (vkCreateDescriptorSetLayout(pHammer->getDevice(), &layoutInfo, nullptr, &shadowSetLayout) != VK_SUCCESS) {
         throw std::runtime_error("failed to create shadow descriptor set layout!");
+    }
+}
+
+void HammerRasterShadowPipeline::createFallbackShadowMap() {
+    const VkFormat depthFormat = pHammer->findDepthFormat();
+
+    pHammer->createImage(
+        1, 1, 1, depthFormat,
+        VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        fallbackImage,
+        fallbackImageMemory
+    );
+    fallbackImageView = pHammer->createImageView(fallbackImage, depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, 1);
+
+    transitionDepthToReadOnly(pHammer, fallbackImage, depthFormat);
+
+    // Clear the fallback to depth 1.0 so unused shadow map slots never darken
+    // anything. Using the shadow render pass keeps the layout consistent.
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkFramebufferCreateInfo framebufferInfo{};
+    framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    framebufferInfo.renderPass = shadowRenderPass;
+    framebufferInfo.attachmentCount = 1;
+    framebufferInfo.pAttachments = &fallbackImageView;
+    framebufferInfo.width = 1;
+    framebufferInfo.height = 1;
+    framebufferInfo.layers = 1;
+    if (vkCreateFramebuffer(pHammer->getDevice(), &framebufferInfo, nullptr, &framebuffer) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create fallback shadow framebuffer!");
+    }
+
+    VkCommandBuffer cmd = pHammer->beginSingleTimeCommands();
+
+    VkRenderPassBeginInfo renderPassInfo{};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    renderPassInfo.renderPass = shadowRenderPass;
+    renderPassInfo.framebuffer = framebuffer;
+    renderPassInfo.renderArea.offset = {0, 0};
+    renderPassInfo.renderArea.extent = {1, 1};
+
+    VkClearValue clearValue{};
+    clearValue.depthStencil = {1.0f, 0};
+    renderPassInfo.clearValueCount = 1;
+    renderPassInfo.pClearValues = &clearValue;
+
+    vkCmdBeginRenderPass(cmd, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdEndRenderPass(cmd);
+
+    pHammer->endSingleTimeCommands(cmd);
+
+    vkDestroyFramebuffer(pHammer->getDevice(), framebuffer, nullptr);
+}
+
+void HammerRasterShadowPipeline::createLightMatrixBuffers() {
+    const VkDeviceSize bufferSize = sizeof(glm::mat4) * HAMMER_MAX_SHADOW_MAPS;
+
+    lightMatrixBuffers.resize(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    lightMatrixBufferMemories.resize(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    lightMatrixBuffersMapped.resize(MAX_FRAMES_IN_FLIGHT, nullptr);
+
+    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        pHammer->createBuffer(
+            bufferSize,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            lightMatrixBuffers[i],
+            lightMatrixBufferMemories[i]
+        );
+
+        if (vkMapMemory(pHammer->getDevice(), lightMatrixBufferMemories[i], 0, bufferSize, 0, &lightMatrixBuffersMapped[i]) != VK_SUCCESS) {
+            throw std::runtime_error("failed to map shadow light matrix buffer!");
+        }
+    }
+}
+
+void HammerRasterShadowPipeline::createDescriptorSets() {
+    shadowDescriptorSets.resize(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+
+    std::vector<VkDescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, shadowSetLayout);
+    VkDescriptorSetAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    allocInfo.descriptorPool = pHammer->getDescriptorPool();
+    allocInfo.descriptorSetCount = static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);
+    allocInfo.pSetLayouts = layouts.data();
+
+    if (vkAllocateDescriptorSets(pHammer->getDevice(), &allocInfo, shadowDescriptorSets.data()) != VK_SUCCESS) {
+        throw std::runtime_error("failed to allocate shadow descriptor sets!");
     }
 }
 
@@ -437,63 +514,229 @@ void HammerRasterShadowPipeline::createPipeline(const std::string& vertPath,
     vkDestroyShaderModule(pHammer->getDevice(), vertShaderModule, nullptr);
 }
 
-void HammerRasterShadowPipeline::record(VkCommandBuffer commandBuffer,
-                                        const std::vector<HammerMesh*>& meshes,
-                                        uint32_t frameIndex) {
+void HammerRasterShadowPipeline::syncShadowMaps() {
+    const uint32_t desired = std::min<uint32_t>(
+        static_cast<uint32_t>(pHammer->lights.size()),
+        HAMMER_MAX_SHADOW_MAPS
+    );
+
+    if (desired == shadowMaps.size()) {
+        return;
+    }
+
+    vkDeviceWaitIdle(pHammer->getDevice());
+
+    while (shadowMaps.size() < desired) {
+        shadowMaps.emplace_back();
+        createShadowMap(static_cast<uint32_t>(shadowMaps.size() - 1));
+    }
+    while (shadowMaps.size() > desired) {
+        destroyShadowMap(shadowMaps.back());
+        shadowMaps.pop_back();
+    }
+
+    updateDescriptorSets();
+}
+
+void HammerRasterShadowPipeline::createShadowMap(uint32_t index) {
+    if (index >= shadowMaps.size()) return;
+
+    ShadowMap& shadowMap = shadowMaps[index];
+    const VkFormat depthFormat = pHammer->findDepthFormat();
+
+    shadowMap.images.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    shadowMap.imageMemories.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    shadowMap.imageViews.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+    shadowMap.framebuffers.assign(MAX_FRAMES_IN_FLIGHT, VK_NULL_HANDLE);
+
+    for (int i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+        pHammer->createImage(
+            shadowMapResolution,
+            shadowMapResolution,
+            1,
+            depthFormat,
+            VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            shadowMap.images[i],
+            shadowMap.imageMemories[i]
+        );
+
+        shadowMap.imageViews[i] = pHammer->createImageView(shadowMap.images[i], depthFormat, VK_IMAGE_ASPECT_DEPTH_BIT, 1);
+
+        transitionDepthToReadOnly(pHammer, shadowMap.images[i], depthFormat);
+
+        VkFramebufferCreateInfo framebufferInfo{};
+        framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        framebufferInfo.renderPass = shadowRenderPass;
+        framebufferInfo.attachmentCount = 1;
+        framebufferInfo.pAttachments = &shadowMap.imageViews[i];
+        framebufferInfo.width = shadowMapResolution;
+        framebufferInfo.height = shadowMapResolution;
+        framebufferInfo.layers = 1;
+
+        if (vkCreateFramebuffer(pHammer->getDevice(), &framebufferInfo, nullptr, &shadowMap.framebuffers[i]) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create shadow framebuffer!");
+        }
+    }
+}
+
+void HammerRasterShadowPipeline::destroyShadowMap(ShadowMap& shadowMap) {
+    VkDevice device = pHammer->getDevice();
+
+    for (auto fb : shadowMap.framebuffers) {
+        if (fb != VK_NULL_HANDLE) {
+            vkDestroyFramebuffer(device, fb, nullptr);
+        }
+    }
+    shadowMap.framebuffers.clear();
+
+    for (auto view : shadowMap.imageViews) {
+        if (view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device, view, nullptr);
+        }
+    }
+    shadowMap.imageViews.clear();
+
+    for (size_t i = 0; i < shadowMap.images.size(); i++) {
+        if (shadowMap.images[i] != VK_NULL_HANDLE) {
+            vkDestroyImage(device, shadowMap.images[i], nullptr);
+        }
+        if (i < shadowMap.imageMemories.size() && shadowMap.imageMemories[i] != VK_NULL_HANDLE) {
+            vkFreeMemory(device, shadowMap.imageMemories[i], nullptr);
+        }
+    }
+    shadowMap.images.clear();
+    shadowMap.imageMemories.clear();
+}
+
+void HammerRasterShadowPipeline::updateDescriptorSets() {
+    if (shadowDescriptorSets.empty() || lightMatrixBuffers.empty()) {
+        return;
+    }
+
+    const VkDeviceSize matrixBufferSize = sizeof(glm::mat4) * HAMMER_MAX_SHADOW_MAPS;
+
+    for (int frame = 0; frame < MAX_FRAMES_IN_FLIGHT; frame++) {
+        std::array<VkDescriptorImageInfo, HAMMER_MAX_SHADOW_MAPS> imageInfos{};
+        std::vector<VkWriteDescriptorSet> writes(HAMMER_MAX_SHADOW_MAPS + 1);
+
+        for (uint32_t i = 0; i < HAMMER_MAX_SHADOW_MAPS; i++) {
+            VkImageView view = fallbackImageView;
+            if (i < shadowMaps.size() && frame < static_cast<int>(shadowMaps[i].imageViews.size())) {
+                view = shadowMaps[i].imageViews[frame];
+            }
+            imageInfos[i].imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            imageInfos[i].imageView = view;
+            imageInfos[i].sampler = shadowSampler;
+
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = shadowDescriptorSets[frame];
+            writes[i].dstBinding = i;
+            writes[i].dstArrayElement = 0;
+            writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[i].descriptorCount = 1;
+            writes[i].pImageInfo = &imageInfos[i];
+        }
+
+        VkDescriptorBufferInfo bufferInfo{};
+        bufferInfo.buffer = lightMatrixBuffers[frame];
+        bufferInfo.offset = 0;
+        bufferInfo.range = matrixBufferSize;
+
+        VkWriteDescriptorSet& lightMatrixWrite = writes[HAMMER_MAX_SHADOW_MAPS];
+        lightMatrixWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        lightMatrixWrite.dstSet = shadowDescriptorSets[frame];
+        lightMatrixWrite.dstBinding = HAMMER_MAX_SHADOW_MAPS;
+        lightMatrixWrite.dstArrayElement = 0;
+        lightMatrixWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        lightMatrixWrite.descriptorCount = 1;
+        lightMatrixWrite.pBufferInfo = &bufferInfo;
+
+        vkUpdateDescriptorSets(pHammer->getDevice(), static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+}
+
+void HammerRasterShadowPipeline::recordPrePass(VkCommandBuffer commandBuffer, uint32_t frameIndex) {
     if (!shadowResourcesReady || graphicsPipeline == VK_NULL_HANDLE) {
         return;
     }
-    if (frameIndex >= shadowFramebuffers.size()) {
-        return;
-    }
 
-    VkRenderPassBeginInfo renderPassInfo{};
-    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    renderPassInfo.renderPass = shadowRenderPass;
-    renderPassInfo.framebuffer = shadowFramebuffers[frameIndex];
-    renderPassInfo.renderArea.offset = {0, 0};
-    renderPassInfo.renderArea.extent = {shadowMapResolution, shadowMapResolution};
+    frameIndex %= MAX_FRAMES_IN_FLIGHT;
 
-    VkClearValue clearValue{};
-    clearValue.depthStencil = {1.0f, 0};
-    renderPassInfo.clearValueCount = 1;
-    renderPassInfo.pClearValues = &clearValue;
+    // Picks up lights added/removed since the last frame.
+    syncShadowMaps();
 
-    vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+    const uint32_t shadowMapCount = static_cast<uint32_t>(shadowMaps.size());
 
-    // Always run the render pass so the shadow image transitions to
-    // DEPTH_STENCIL_READ_ONLY_OPTIMAL, even when shadows are disabled.
-    // When disabled, we clear to depth=1.0 and draw no casters => no shadows.
-    if (shadowsEnabled) {
-        VkViewport viewport{};
-        viewport.x = 0.0f;
-        viewport.y = 0.0f;
-        viewport.width = static_cast<float>(shadowMapResolution);
-        viewport.height = static_cast<float>(shadowMapResolution);
-        viewport.minDepth = 0.0f;
-        viewport.maxDepth = 1.0f;
-        vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
-
-        VkRect2D scissor{};
-        scissor.offset = {0, 0};
-        scissor.extent = {shadowMapResolution, shadowMapResolution};
-        vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
-
-        // Constant + slope depth bias to reduce shadow acne. Tune these values per scene.
-        vkCmdSetDepthBias(commandBuffer, shadowDepthBiasConstant, 0.0f, shadowDepthBiasSlope);
-
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
-
-        for (const auto& mesh : meshes) {
-            if (!mesh) continue;
-            if (!mesh->draw) continue;
-            if (!mesh->castShadow) continue;
-
-            mesh->bindAndDrawShadow(commandBuffer, pipelineLayout, lightSpaceMatrix);
+    for (uint32_t i = 0; i < HAMMER_MAX_SHADOW_MAPS; i++) {
+        if (i < shadowMapCount && i < pHammer->lights.size()) {
+            lightSpaceMatrices[i] = computeLightSpaceMatrix(
+                pHammer->lights[i].lightPosition,
+                shadowSettings[i]
+            );
+        } else {
+            lightSpaceMatrices[i] = glm::mat4(1.0f);
         }
     }
 
-    vkCmdEndRenderPass(commandBuffer);
+    if (lightMatrixBuffersMapped[frameIndex] != nullptr) {
+        memcpy(
+            lightMatrixBuffersMapped[frameIndex],
+            lightSpaceMatrices.data(),
+            sizeof(glm::mat4) * HAMMER_MAX_SHADOW_MAPS
+        );
+    }
+
+    for (uint32_t i = 0; i < shadowMapCount; i++) {
+        VkRenderPassBeginInfo renderPassInfo{};
+        renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        renderPassInfo.renderPass = shadowRenderPass;
+        renderPassInfo.framebuffer = shadowMaps[i].framebuffers[frameIndex];
+        renderPassInfo.renderArea.offset = {0, 0};
+        renderPassInfo.renderArea.extent = {shadowMapResolution, shadowMapResolution};
+
+        VkClearValue clearValue{};
+        clearValue.depthStencil = {1.0f, 0};
+        renderPassInfo.clearValueCount = 1;
+        renderPassInfo.pClearValues = &clearValue;
+
+        vkCmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+
+        // Always run the render pass so the shadow image transitions correctly,
+        // even when shadows are disabled. When disabled, the pass only clears
+        // the map to depth 1.0 => no shadows.
+        if (shadowsEnabled) {
+            VkViewport viewport{};
+            viewport.x = 0.0f;
+            viewport.y = 0.0f;
+            viewport.width = static_cast<float>(shadowMapResolution);
+            viewport.height = static_cast<float>(shadowMapResolution);
+            viewport.minDepth = 0.0f;
+            viewport.maxDepth = 1.0f;
+            vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
+
+            VkRect2D scissor{};
+            scissor.offset = {0, 0};
+            scissor.extent = {shadowMapResolution, shadowMapResolution};
+            vkCmdSetScissor(commandBuffer, 0, 1, &scissor);
+
+            // Constant + slope depth bias to reduce shadow acne. Tune these values per scene.
+            vkCmdSetDepthBias(commandBuffer, shadowDepthBiasConstant, 0.0f, shadowDepthBiasSlope);
+
+            vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+
+            for (const auto& mesh : pHammer->meshes) {
+                if (!mesh) continue;
+                if (!mesh->draw) continue;
+                if (!mesh->castShadow) continue;
+
+                mesh->bindAndDrawShadow(commandBuffer, pipelineLayout, lightSpaceMatrices[i]);
+            }
+        }
+
+        vkCmdEndRenderPass(commandBuffer);
+    }
 }
 
 void HammerRasterShadowPipeline::destroyResources() {
@@ -510,35 +753,44 @@ void HammerRasterShadowPipeline::destroyResources() {
         pipelineLayout = VK_NULL_HANDLE;
     }
 
-    for (auto fb : shadowFramebuffers) {
-        if (fb != VK_NULL_HANDLE) {
-            vkDestroyFramebuffer(device, fb, nullptr);
+    for (auto& shadowMap : shadowMaps) {
+        destroyShadowMap(shadowMap);
+    }
+    shadowMaps.clear();
+
+    if (fallbackImageView != VK_NULL_HANDLE) {
+        vkDestroyImageView(device, fallbackImageView, nullptr);
+        fallbackImageView = VK_NULL_HANDLE;
+    }
+    if (fallbackImage != VK_NULL_HANDLE) {
+        vkDestroyImage(device, fallbackImage, nullptr);
+        fallbackImage = VK_NULL_HANDLE;
+    }
+    if (fallbackImageMemory != VK_NULL_HANDLE) {
+        vkFreeMemory(device, fallbackImageMemory, nullptr);
+        fallbackImageMemory = VK_NULL_HANDLE;
+    }
+
+    for (size_t i = 0; i < lightMatrixBuffers.size(); i++) {
+        if (i < lightMatrixBuffersMapped.size() && lightMatrixBuffersMapped[i] != nullptr) {
+            vkUnmapMemory(device, lightMatrixBufferMemories[i]);
+            lightMatrixBuffersMapped[i] = nullptr;
+        }
+        if (lightMatrixBuffers[i] != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device, lightMatrixBuffers[i], nullptr);
+        }
+        if (i < lightMatrixBufferMemories.size() && lightMatrixBufferMemories[i] != VK_NULL_HANDLE) {
+            vkFreeMemory(device, lightMatrixBufferMemories[i], nullptr);
         }
     }
-    shadowFramebuffers.clear();
+    lightMatrixBuffers.clear();
+    lightMatrixBufferMemories.clear();
+    lightMatrixBuffersMapped.clear();
 
     if (shadowSampler != VK_NULL_HANDLE) {
         vkDestroySampler(device, shadowSampler, nullptr);
         shadowSampler = VK_NULL_HANDLE;
     }
-
-    for (auto view : shadowImageViews) {
-        if (view != VK_NULL_HANDLE) {
-            vkDestroyImageView(device, view, nullptr);
-        }
-    }
-    shadowImageViews.clear();
-
-    for (size_t i = 0; i < shadowImages.size(); i++) {
-        if (shadowImages[i] != VK_NULL_HANDLE) {
-            vkDestroyImage(device, shadowImages[i], nullptr);
-        }
-        if (i < shadowImageMemories.size() && shadowImageMemories[i] != VK_NULL_HANDLE) {
-            vkFreeMemory(device, shadowImageMemories[i], nullptr);
-        }
-    }
-    shadowImages.clear();
-    shadowImageMemories.clear();
 
     if (shadowRenderPass != VK_NULL_HANDLE) {
         vkDestroyRenderPass(device, shadowRenderPass, nullptr);
@@ -554,34 +806,4 @@ void HammerRasterShadowPipeline::destroyResources() {
 
     shadowResourcesReady = false;
     shadowsEnabled = false;
-}
-
-void Hammer::registerShadowPipeline(HammerRasterShadowPipeline* pipeline) {
-    if (shadowPipeline != nullptr && shadowPipeline != pipeline) {
-        throw std::runtime_error("a shadow pipeline is already registered with this Hammer instance");
-    }
-    shadowPipeline = pipeline;
-}
-
-void Hammer::unregisterShadowPipeline(HammerRasterShadowPipeline* pipeline) {
-    if (shadowPipeline == pipeline) {
-        shadowPipeline = nullptr;
-    }
-}
-
-void Hammer::updateShadowLightMatrix(const glm::vec3& lightPosition,
-                                     const glm::vec3& target,
-                                     float orthoSize,
-                                     float nearPlane,
-                                     float farPlane) {
-    if (shadowPipeline != nullptr) {
-        shadowPipeline->updateLightMatrix(lightPosition, target, orthoSize, nearPlane, farPlane);
-    }
-}
-
-void Hammer::recordShadowPass(VkCommandBuffer commandBuffer) {
-    if (shadowPipeline == nullptr) {
-        return;
-    }
-    shadowPipeline->record(commandBuffer, meshes, currentFrame);
 }

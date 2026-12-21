@@ -1,3 +1,5 @@
+# NOTE: THIS DOCUMENTATION IS OUTDATED AND SHOULD BE UPDATED SHORTLY !!!
+
 Welcome to the Hammer documentation. This tutorial will walk you through the evolution of a Hammer project, starting with basic 2D rendering, moving meshes and collision using HammerRect.
 This tutorial assumes that you have a medium understanding of C++.
 
