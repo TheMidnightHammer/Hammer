@@ -168,7 +168,7 @@ void HammerTexture::createTextureImage(const std::string& path) {
     VkDeviceSize imageSize = texWidth * texHeight * 4;
 
     if (!pixels) {
-        throw std::runtime_error("failed to load texture image: " + path);
+        throw std::runtime_error("Hammer: Failed to load texture ! Looking path: " + path);
     }
 
     mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;
