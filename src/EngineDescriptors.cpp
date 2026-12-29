@@ -84,9 +84,9 @@ void Hammer::createDescriptorPool() {
     poolSizes[1].descriptorCount = static_cast<uint32_t>(1000 + maxTextures);
 
     // Storage Buffers (sets 2, 3 and 4)
-    // Set 2 is engine-owned (one per frame in flight). Sets 3 and 4 are user
-    // SSBOs: light data and arbitrary custom data. We allocate a budget of 100
-    // max concurrent user SSBO allocations across the engine.
+    // Set 2 holds light-data SSBOs (owned by shadow pipelines or users), set 3
+    // holds user SSBOs, and set 4 holds shadow light-space matrix buffers.
+    // We allocate a budget of 100 max concurrent SSBO allocations across the engine.
     uint32_t maxSSBOs = 100;
     poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     poolSizes[2].descriptorCount = maxSSBOs + static_cast<uint32_t>(MAX_FRAMES_IN_FLIGHT);

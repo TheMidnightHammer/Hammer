@@ -40,11 +40,11 @@ void HammerMesh::bindAndDraw(VkCommandBuffer commandBuffer, uint32_t currentFram
             vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pPipeline->pipelineLayout, 1, 1, &pTexture->descriptorSet, 0, nullptr);
         }
 
-        // Set 2: light data. Prefer an explicit pipeline light SSBO, otherwise use
-        // the engine-managed SSBO that mirrors Hammer::lights.
-        HammerSSBO* lightSSBO = pPipeline->pLightSSBO;
-        if (lightSSBO == nullptr) {
-            lightSSBO = pHammer->getLightSSBO();
+        // Set 2: light data from the shadow pipeline's light SSBO so light i
+        // matches shadow map i and light-space matrix i at set 4.
+        HammerSSBO* lightSSBO = nullptr;
+        if (pPipeline->pShadowPipeline != nullptr) {
+            lightSSBO = pPipeline->pShadowPipeline->getLightSSBO();
         }
         if (lightSSBO != nullptr && lightSSBO->getDescriptorSet() != VK_NULL_HANDLE) {
             VkDescriptorSet lightDescriptorSet = lightSSBO->getDescriptorSet();

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 
 namespace {
 
@@ -100,6 +101,50 @@ HammerRasterShadowPipeline::~HammerRasterShadowPipeline() {
     pHammer->removePrePass(this);
 }
 
+size_t HammerRasterShadowPipeline::addLight(const HammerLight& light) {
+    if (lights.size() < HAMMER_MAX_SHADOW_MAPS) {
+        lights.push_back(light);
+        return lights.size() - 1;
+    }
+    throw std::runtime_error("ERROR: Tried adding more lights than the limit " + std::to_string(HAMMER_MAX_SHADOW_MAPS) + " per HammerRasterShadowPipeline");
+}
+
+void HammerRasterShadowPipeline::removeLight(size_t index) {
+    if (index >= lights.size()) {
+        std::cerr << "Warning, trying to remove light with index out of range !!!\n";
+        return;
+    }
+    lights.erase(lights.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+HammerLight* HammerRasterShadowPipeline::getLight(size_t index) {
+    if (index >= lights.size()) {
+        std::cerr << "HammerRasterShadowPipeline::getLight(size_t index): index was over lights.size !!!\n";
+        return nullptr;
+    }
+    return &lights[index];
+}
+
+const HammerLight* HammerRasterShadowPipeline::getLight(size_t index) const {
+    if (index >= lights.size()) return nullptr;
+    return &lights[index];
+}
+
+void HammerRasterShadowPipeline::syncLightSSBO() {
+    if (lights.empty()) {
+        return;
+    }
+
+    const VkDeviceSize bufferSize = static_cast<VkDeviceSize>(sizeof(HammerLight) * lights.size());
+    if (lightSSBO == nullptr) {
+        lightSSBO = new HammerSSBO(pHammer, lights.data(), bufferSize);
+        return;
+    }
+
+    // Always refresh contents so mutations through getLight() or `lights` are visible to shaders.
+    lightSSBO->updateData(lights.data(), bufferSize);
+}
+
 void HammerRasterShadowPipeline::setLightTarget(uint32_t lightIndex, const glm::vec3& target) {
     if (lightIndex >= shadowSettings.size()) return;
     shadowSettings[lightIndex].target = target;
@@ -168,7 +213,7 @@ void HammerRasterShadowPipeline::createResources() {
     createLightMatrixBuffers();
     createDescriptorSets();
 
-    // Create a shadow map for every light that already exists, then make sure
+    // Create a shadow map for every light already in this pipeline, then make sure
     // the descriptor sets point at valid images (fallback when there are none).
     syncShadowMaps();
     updateDescriptorSets();
@@ -516,7 +561,7 @@ void HammerRasterShadowPipeline::createPipeline(const std::string& vertPath,
 
 void HammerRasterShadowPipeline::syncShadowMaps() {
     const uint32_t desired = std::min<uint32_t>(
-        static_cast<uint32_t>(pHammer->lights.size()),
+        static_cast<uint32_t>(lights.size()),
         HAMMER_MAX_SHADOW_MAPS
     );
 
@@ -667,12 +712,15 @@ void HammerRasterShadowPipeline::recordPrePass(VkCommandBuffer commandBuffer, ui
     // Picks up lights added/removed since the last frame.
     syncShadowMaps();
 
+    // Keep this pipeline's light SSBO in sync so set 2 matches the shadow maps at set 4.
+    syncLightSSBO();
+
     const uint32_t shadowMapCount = static_cast<uint32_t>(shadowMaps.size());
 
     for (uint32_t i = 0; i < HAMMER_MAX_SHADOW_MAPS; i++) {
-        if (i < shadowMapCount && i < pHammer->lights.size()) {
+        if (i < shadowMapCount && i < lights.size()) {
             lightSpaceMatrices[i] = computeLightSpaceMatrix(
-                pHammer->lights[i].lightPosition,
+                lights[i].lightPosition,
                 shadowSettings[i]
             );
         } else {
@@ -757,6 +805,11 @@ void HammerRasterShadowPipeline::destroyResources() {
         destroyShadowMap(shadowMap);
     }
     shadowMaps.clear();
+
+    if (lightSSBO != nullptr) {
+        delete lightSSBO;
+        lightSSBO = nullptr;
+    }
 
     if (fallbackImageView != VK_NULL_HANDLE) {
         vkDestroyImageView(device, fallbackImageView, nullptr);

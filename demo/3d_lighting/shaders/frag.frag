@@ -26,7 +26,7 @@ struct Light {
     vec4 lightColor;
 };
 
-// The array size is a user choice. Change it freely (and change SceneLights in C++).
+// The array size is a user choice. Change it freely (and add lights to your HammerRasterShadowPipeline).
 layout(set = 2, binding = 0) readonly buffer LightBuffer {
     Light lights[2];
 } lightBuffer;

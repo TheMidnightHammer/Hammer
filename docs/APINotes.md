@@ -40,21 +40,21 @@ This file collects practical limitations, ownership rules, and integration notes
 
 ### HammerPipeline constructor parameters
 
-All three of the following must be passed explicitly — **no default `nullptr`**:
+Both of the following must be passed explicitly — **no default `nullptr`**:
 
 | Parameter | Description | Required if shader uses |
 |-----------|-------------|------------------------|
 | `targetSSBO` | Set 3: generic user SSBO | Set 3 bindings (`UserBuffer`) |
-| `targetLightSSBO` | Set 2: user light-data SSBO | Set 2 bindings (`LightBuffer`) |
-| `targetShadowPipeline` | Set 4: shadow maps + light-space matrices | Set 4 bindings (`shadowMap*`, `shadowLights`) |
+| `targetShadowPipeline` | Set 4: shadow maps + light-space matrices; also provides the set 2 light-data SSBO | Set 4 bindings (`shadowMap*`, `shadowLights`) or set 2 light data (`LightBuffer`) |
 
-If your fragment shader declares `set = 4` bindings, you **must** pass a non-null `targetShadowPipeline`. Omitting it produces a pipeline layout that lacks set 4, which violates [VUID-VkGraphicsPipelineCreateInfo-layout-07988](https://docs.vulkan.org/spec/latest/chapters/pipelines.html#VUID-VkGraphicsPipelineCreateInfo-layout-07988) and triggers a validation-layer error followed by a segfault at draw time.
+If your fragment shader declares `set = 4` bindings, you **must** pass a non-null `targetShadowPipeline`. Omitting it produces a pipeline layout that lacks set 4, which violates [VUID-VkGraphicsPipelineCreateInfo-layout-07988](https://docs.vulkan.org/spec/latest/chapters/pipelines.html#VUID-VkGraphicsPipelineCreateInfo-layout-07988) and triggers a validation-layer error followed by a segfault at draw time. Likewise, set 2 light data comes from `targetShadowPipeline`, so shaders reading `LightBuffer` at set 2 also require a non-null `targetShadowPipeline`.
 
 ## Shadows / lighting
 
-- `HammerRasterShadowPipeline` supports a maximum of `HAMMER_MAX_SHADOW_MAPS` shadowed lights (**64** by default). This is defined by `HAMMER_MAX_SHADOW_MAPS` in `Hammer.h` and **must** match shader-side `MAX_SHADOW_MAPS` (in `frag.frag`).
-- A single `HammerRasterShadowPipeline` instance owns one shadow map per light in `Hammer::lights` (up to the max). All `HammerPipeline`s that need shadow mapping share the same shadow pipeline instance — pass the same `HammerRasterShadowPipeline*` to every `HammerPipeline` constructor.
-- Add lights with `Hammer::addLight(...)`; do not create one shadow pipeline per light.
+- Each `HammerRasterShadowPipeline` owns its own `lights` list and supports up to `HAMMER_MAX_SHADOW_MAPS` shadowed lights (**64** by default) **per pipeline instance**, not per `Hammer` engine. `HAMMER_MAX_SHADOW_MAPS` is defined in `Hammer.h` and **must** match shader-side `MAX_SHADOW_MAPS` (in `frag.frag`).
+- Add lights with `shadowPipeline->addLight(...)` (not on `Hammer`, which no longer stores lights). `removeLight`, `getLight`, and `lights` are also members of `HammerRasterShadowPipeline`.
+- A `HammerRasterShadowPipeline` instance owns one shadow map per light in its own `lights` vector, plus a light SSBO that mirrors `lights`. Creating multiple `HammerRasterShadowPipeline` instances gives each its own `HAMMER_MAX_SHADOW_MAPS` budget.
+- A `HammerPipeline` samples one shadow pipeline (passed as `targetShadowPipeline`) for both its shadow maps (set 4) and its light SSBO (set 2), so `lightBuffer.lights[i]` corresponds to shadow map `i` and `shadowLights.lightSpace[i]`. Pass the same `HammerRasterShadowPipeline*` to every `HammerPipeline` that should use that group of lights and shadows.
 - Shadow maps are rendered as a depth-only pre-pass. When shadows are disabled (`setEnabled(false)`), the pass still clears shadow maps to depth 1.0 so stale shadows are not sampled.
 - Unused shadow-map slots are bound to a 1x1 fallback depth texture cleared to 1.0 ("lit"/no shadow).
 

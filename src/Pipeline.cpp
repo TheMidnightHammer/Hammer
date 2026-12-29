@@ -15,9 +15,8 @@ HammerPipeline::HammerPipeline(
     bool wireframeMode,
     bool triangleRender2SideMode,
     HammerSSBO* targetSSBO,
-    HammerSSBO* targetLightSSBO,
     HammerRasterShadowPipeline* targetShadowPipeline
-) : pHammer(engine), pSSBO(targetSSBO), pLightSSBO(targetLightSSBO), pShadowPipeline(targetShadowPipeline) {
+) : pHammer(engine), pSSBO(targetSSBO), pShadowPipeline(targetShadowPipeline) {
     
     createGraphicsPipeline(vertPath, fragPath,  wireframeMode, triangleRender2SideMode);
 }
@@ -143,7 +142,7 @@ void HammerPipeline::createGraphicsPipeline(
     // when a HammerRasterShadowPipeline was passed to this pipeline.
     //   set 0, binding 0 = engine UBO (view, proj)
     //   set 1, binding 0 = user texture (combined image sampler)
-    //   set 2, binding 0 = user light data SSBO (array of HammerLight)
+    //   set 2, binding 0 = light data SSBO (targetShadowPipeline's light SSBO)
     //   set 3, binding 0 = generic user SSBO
     //   set 4, bindings 0..N-1 = shadow maps, one per light (combined image samplers)
     //   set 4, binding N = light-space matrices for the shadow maps

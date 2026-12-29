@@ -61,12 +61,6 @@ void Hammer::cleanup() {
     }
     meshes.clear();
 
-    // Engine-owned light SSBO.
-    if (lightSSBO != nullptr) {
-        delete lightSSBO;
-        lightSSBO = nullptr;
-    }
-
     // Pre-pass hooks (for example HammerRasterShadowPipeline) are owned by the
     // user and must be destroyed before cleanup() reaches this point.
     prePasses.clear();
@@ -140,55 +134,6 @@ void Hammer::cleanup() {
 
 void Hammer::addMeshRenderer(HammerMesh* mesh) {
     meshes.push_back(mesh); // can be easily by passed sinc meshes is a public member of Hammer 
-}
-
-size_t Hammer::addLight(const HammerLight& light) {
-    if(lights.size() < HAMMER_MAX_SHADOW_MAPS){
-        lights.push_back(light);
-    return lights.size() - 1;
-    }
-    throw std::runtime_error("ERROR: Tried adding more lights than the limit " + std::to_string(HAMMER_MAX_SHADOW_MAPS));
-    return 0; // We can return anything since we crash right before
-}
-
-void Hammer::removeLight(size_t index) {
-    if (index >= lights.size() || index < 0) {
-        std::cerr << "Warning, trying to remove light with index out of range !!!\n";
-        return;
-    }
-    lights.erase(lights.begin() + static_cast<std::ptrdiff_t>(index));
-}
-
-void Hammer::syncLightSSBO() {
-    if (lights.empty()) {
-        std::cerr << "Hammer::syncLightSSBO(): lights are empty !!! Please report this to the upstream repo.\n";
-        return;
-    }
-
-    VkDeviceSize bufferSize = static_cast<VkDeviceSize>(sizeof(HammerLight) * lights.size());
-    if (lightSSBO == nullptr) {
-        lightSSBO = new HammerSSBO(this, lights.data(), bufferSize);
-        return;
-    }
-
-    // Always refresh contents so mutations through getLight() are visible to shaders.
-    // HammerSSBO::updateData() will reallocate if the buffer grew, but will cause a lil performance drop.
-    lightSSBO->updateData(lights.data(), bufferSize);
-
-    // TODO: fix the performance drop here
-}
-
-HammerLight* Hammer::getLight(size_t index) {
-    if (index >= lights.size() || index < 0) {
-        std::cerr << "Hammer::getLight(size_t index): index was under 0 or over lights.size !!!\n";
-        return nullptr;
-    }
-    return &lights[index];
-}
-
-const HammerLight* Hammer::getLight(size_t index) const {
-    if (index >= lights.size()) return nullptr; // TODO: add bettre check like above
-    return &lights[index];
 }
 
 void Hammer::addPrePass(HammerPrePass* pass) {

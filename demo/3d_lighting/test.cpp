@@ -42,19 +42,19 @@ int main() {
         4096   // shadow map resolution
     );
 
-    // Adding a light is all it takes: the shadow pipeline creates a shadow map
-    // for every light, so there is no need for a second shadow pipeline.
+    // Lights are added to a shadow pipeline, not the engine. Each HammerRasterShadowPipeline
+    // can hold up to HAMMER_MAX_SHADOW_MAPS lights (one shadow map per light in that pipeline).
     HammerLight whiteLight;
     whiteLight.ambientLightColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.12f);
     whiteLight.lightPosition = glm::vec3(-6.0f, 6.0f, 0.0f);
     whiteLight.lightColor = glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
-    Engine->addLight(whiteLight);
+    shadowPipeline->addLight(whiteLight);
 
     HammerLight blueLight;
     blueLight.ambientLightColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.12f);
     blueLight.lightPosition = glm::vec3(6.0f, 6.0f, 0.0f);
     blueLight.lightColor = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
-    Engine->addLight(blueLight);
+    shadowPipeline->addLight(blueLight);
 
     // Optional per-light shadow tuning. Defaults are 20 / 0.1 / 100.
     shadowPipeline->setLightTarget(0, glm::vec3(0.0f));
@@ -68,19 +68,9 @@ int main() {
     std::string vPath = "shaders/vert.spv";
     std::string fPath = "shaders/frag.spv";
 
-    // Set 4 is a generic user SSBO. This demo only uses it for a simple tint,
-    // but it can hold anything (RTS unit data, material parameters, ...).
-    struct UserData { // this is just the color of the color
-        alignas(16) glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
-    };
-
-    UserData userData{};
-    HammerSSBO* userSSBO = new HammerSSBO(Engine, &userData, sizeof(UserData));
-
-    // Lights are added to the engine (Engine->addLight) and the engine-managed
-    // light SSBO is synced/bound automatically. No manual light SSBO needed.
-    // Pass nullptr for the light SSBO to use the engine-managed one.
-    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, nullptr, nullptr, shadowPipeline);
+    // Lights are added to the shadow pipeline (shadowPipeline->addLight) and that
+    // pipeline's light SSBO is synced and bound automatically at set 2.
+    HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, nullptr, shadowPipeline);
 
     HammerModel model("model/teapotFixed.obj");
 
@@ -118,14 +108,14 @@ int main() {
         float time = std::chrono::duration<float, std::chrono::seconds::period>(currentTime - startTime).count();
         
         float radius = 8.0f;
-        Engine->getLight(0)->lightPosition = glm::vec3(
+        shadowPipeline->getLight(0)->lightPosition = glm::vec3(
             radius * cos(time),
             8.0f + 2.0f * sin(time * 0.7f),
             radius * sin(time)
         );
 
-        // The engine syncs its light SSBO each frame, so mutating lights via
-        // Engine->getLight() is all that's needed.
+        // The shadow pipeline syncs its light SSBO each frame, so mutating lights via
+        // shadowPipeline->getLight() is all that's needed.
 
         Engine->updateCameraDefault3D();
         Engine->drawFrame(); 
@@ -139,7 +129,6 @@ int main() {
     delete shadowPipeline;
     delete dirtTexture;
     delete whiteTexture;
-    delete userSSBO;
     // meshes (myMesh1, ground) are cleaned up inside Engine::cleanup()
 
     Engine->cleanup();

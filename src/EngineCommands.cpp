@@ -199,11 +199,7 @@ void Hammer::drawFrame() {
 
     imagesInFlight[imageIndex] = inFlightFences[currentFrame];
 
-    if (!lights.empty()){
-        // Keep the engine-managed light SSBO in sync with the current light list.
-        syncLightSSBO();
-    }
-    
+    // Light SSBOs are owned and synced by each HammerRasterShadowPipeline during its pre-pass.
 
     updateUniformBuffer(currentFrame);
 

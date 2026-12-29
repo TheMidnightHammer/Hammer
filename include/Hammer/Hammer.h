@@ -96,9 +96,10 @@ struct UniformBufferObject {
 constexpr uint32_t HAMMER_MAX_SHADOW_MAPS = 64;
 
 // User light data (descriptor set 2, binding 0).
-// Design choice: lights are plain data; the engine does not impose a scene graph/light system.
-// Users pack an array of HammerLight into their own SSBO struct, so total light count is flexible.
-// Only the first HAMMER_MAX_SHADOW_MAPS lights get shadow maps from HammerRasterShadowPipeline.
+// Design choice: lights are plain data; each HammerRasterShadowPipeline owns its own
+// `lights` list (up to HAMMER_MAX_SHADOW_MAPS per pipeline, not per Hammer instance).
+// Each light in a pipeline's `lights` gets its own shadow map in that pipeline, and the
+// pipeline mirrors `lights` into its own SSBO which HammerPipeline binds at set 2.
 struct HammerLight {
     // Use 0.0 - 1.0 range
     // Ambient: White at 20% intensity
@@ -453,15 +454,15 @@ private:
 // Descriptor set layout used by every HammerPipeline:
 //   set 0, binding 0: engine UBO (view, proj)
 //   set 1, binding 0: user texture (combined image sampler)
-//   set 2, binding 0: user light data SSBO (usually an array of HammerLight)
-//   set 3, binding 0: generic user SSBO
-//   set 4, bindings 0..N-1: shadow maps, one per light (only if a shadow pipeline was passed)
+//   set 2, binding 0: light data SSBO (targetShadowPipeline's light SSBO, if a shadow pipeline was passed)
+//   set 3, binding 0: generic user SSBO (targetSSBO)
+//   set 4, bindings 0..N-1: shadow maps, one per light in targetShadowPipeline (only if a shadow pipeline was passed)
 //   set 4, binding N: light-space matrices for the shadow maps (N = HAMMER_MAX_SHADOW_MAPS)
 //
-// IMPORTANT: targetSSBO, targetLightSSBO, and targetShadowPipeline have no
-// default value. All must be passed explicitly. If your fragment shader
-// declares set 4 bindings (shadow maps), targetShadowPipeline must be
-// non-null or pipeline creation will fail with VUID-VkGraphicsPipelineCreateInfo-layout-07988.
+// IMPORTANT: targetSSBO and targetShadowPipeline have no default value and must
+// be passed explicitly. If your shader declares set 2 (lights) or set 4 (shadow
+// maps) bindings, targetShadowPipeline must be non-null or pipeline creation /
+// drawing will fail (e.g. VUID-VkGraphicsPipelineCreateInfo-layout-07988).
 class HammerPipeline {
 public:
     HammerPipeline(
@@ -471,7 +472,6 @@ public:
         bool wireframeMode,
         bool triangleRender2SideMode,
         HammerSSBO* targetSSBO,
-        HammerSSBO* targetLightSSBO,
         HammerRasterShadowPipeline* targetShadowPipeline
     );
 
@@ -498,9 +498,7 @@ public:
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     // Set 3: generic user SSBO. Use it for anything (unit data, material data...).
     HammerSSBO* pSSBO = nullptr;
-    // Set 2: user light SSBO. Typically an array of HammerLight inside a struct.
-    HammerSSBO* pLightSSBO = nullptr;
-    // Shadow maps are owned by the shadow pipeline and bound at set 4.
+    // Shadow maps (set 4) and light data (set 2) come from this shadow pipeline.
     HammerRasterShadowPipeline* pShadowPipeline = nullptr;
     // True when this pipeline's layout includes the shadow map set.
     bool hasShadowMapBinding = false;
@@ -515,15 +513,17 @@ struct HammerShadowSettings {
     float farPlane = 100.0f;
 };
 
-// Depth-only pipeline for shadow-map rendering. A single instance owns one
-// shadow map per light added to Hammer (up to HAMMER_MAX_SHADOW_MAPS), plus the
-// shadow render pass, depth textures, sampler, descriptor sets and the graphics
-// pipeline. Nothing shadow-related lives in Hammer itself: the pipeline
-// registers as a HammerPrePass so Hammer::drawFrame() records it automatically.
+// Depth-only pipeline for shadow-map rendering and light ownership. A single
+// instance owns its own `lights` list (up to HAMMER_MAX_SHADOW_MAPS lights per
+// HammerRasterShadowPipeline, not shared across pipelines), one shadow map per
+// light in that list, the light-data SSBO mirroring `lights`, plus the shadow
+// render pass, depth textures, sampler, descriptor sets and the graphics
+// pipeline. Hammer itself does not store lights: the pipeline registers as a
+// HammerPrePass so Hammer::drawFrame() records its shadow maps (and syncs its
+// light SSBO) automatically.
 //
-// Call Hammer::addLight() to add lights; there is no need to create another
-// HammerRasterShadowPipeline per light. Destroy the pipeline before the Hammer
-// instance that created it.
+// Call HammerRasterShadowPipeline::addLight() to add lights to this pipeline.
+// Destroy the pipeline before the Hammer instance that created it.
 class HammerRasterShadowPipeline : public HammerPrePass {
 public:
     HammerRasterShadowPipeline(
@@ -542,7 +542,22 @@ public:
     void setEnabled(bool enabled) { shadowsEnabled = enabled && shadowResourcesReady; }
     bool isEnabled() const { return shadowsEnabled && shadowResourcesReady; }
 
-    // Per-light shadow configuration. lightIndex matches Hammer::lights.
+    // Lights owned by this shadow pipeline (up to HAMMER_MAX_SHADOW_MAPS).
+    // Each light gets one shadow map in this pipeline at the same index.
+    std::vector<HammerLight> lights;
+    size_t addLight(const HammerLight& light);
+    void removeLight(size_t index);
+    HammerLight* getLight(size_t index);
+    const HammerLight* getLight(size_t index) const;
+
+    // Returns this pipeline's light SSBO (mirrors `lights`).
+    // Lazily created on first sync; may be null before any light is added.
+    HammerSSBO* getLightSSBO() const { return lightSSBO; }
+    // Syncs this pipeline's light SSBO with the current `lights` vector.
+    // Called automatically each frame during recordPrePass(), but can be called manually if needed.
+    void syncLightSSBO();
+
+    // Per-light shadow configuration. lightIndex matches this pipeline's `lights` / addLight() index.
     void setLightTarget(uint32_t lightIndex, const glm::vec3& target);
     void setLightProjection(uint32_t lightIndex, float orthoSize,
                             float nearPlane = 0.1f, float farPlane = 100.0f);
@@ -600,11 +615,14 @@ private:
     float shadowDepthBiasConstant = 1.5f;
     float shadowDepthBiasSlope = 2.0f;
 
-    // One shadow map per light, created/removed as Hammer::lights changes.
+    // One shadow map per light, created/removed as this pipeline's `lights` changes.
     std::vector<ShadowMap> shadowMaps;
-    // Parallel to shadowMaps.
+    // Per-slot shadow settings (indexed by light index, up to HAMMER_MAX_SHADOW_MAPS).
     std::vector<HammerShadowSettings> shadowSettings;
     std::vector<glm::mat4> lightSpaceMatrices;
+
+    // GPU SSBO mirroring `lights` (set 2, binding 0). Lazily created on first sync.
+    HammerSSBO* lightSSBO = nullptr;
 
     // 1x1 depth image bound to unused shadow map slots.
     VkImage fallbackImage = VK_NULL_HANDLE;
@@ -714,23 +732,6 @@ public:
     HammerMesh* CreateTextQuad(HammerPipeline* pPipeline, HammerCustomTexture* textTexture, float x, float y, float width, float height);
 
     void setMaxBufferSize(VkDeviceSize size);
-
-    // Lights are plain data stored on the engine for convenience. Rendering/shadowing code reads them.
-    // Shadow maps are owned by HammerRasterShadowPipeline instances (not by Hammer).
-    // The engine also owns a GPU SSBO that mirrors `lights` so shaders can read them
-    // without the user manually creating/updating a separate light SSBO.
-    std::vector<HammerLight> lights;
-    size_t addLight(const HammerLight& light);
-    void removeLight(size_t index);
-    HammerLight* getLight(size_t index);
-    const HammerLight* getLight(size_t index) const;
-
-    // Returns the engine-managed light SSBO (contains the contents of `lights`).
-    // Created/updated automatically; may be null if no lights have been added yet.
-    HammerSSBO* getLightSSBO() { return lightSSBO; }
-    // Syncs the engine-managed light SSBO with the current `lights` vector.
-    // Called automatically each frame, but can be called manually if needed.
-    void syncLightSSBO();
 
     // Generic pre-pass hooks (HammerRasterShadowPipeline registers itself here).
     // Hammer does not own hook pointers; callers control hook lifetime.
@@ -891,9 +892,6 @@ private:
 
     // Pre-pass hooks (for example HammerRasterShadowPipeline). Not owned.
     std::vector<HammerPrePass*> prePasses;
-
-    // Engine-owned SSBO that mirrors `lights`. Lazily created on first sync.
-    HammerSSBO* lightSSBO = nullptr;
 
     double previousTime = glfwGetTime();
     int frameCount = 0;
