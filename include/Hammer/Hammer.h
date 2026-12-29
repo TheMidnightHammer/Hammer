@@ -32,6 +32,12 @@
 #include "../../lib/tiny_obj_loader.h"
 #include "../../lib/stb_truetype.h"
 
+#define HAMMER_VERSION "1.0.0-pre.1"
+#define HAMMER_VERSION_MAJOR 1
+#define HAMMER_VERSION_MINOR 0
+#define HAMMER_VERSION_PATCH 0
+#define HAMMER_VERSION_PRERELEASE "pre.1"
+
 // Simple async logger used for offloading occasional log formatting/printing to a worker thread.
 // It is not wired into the engine internals by default; callers can instantiate it themselves.
 // Note: messages are queued as strings and flushed on destruction (worker joins in destructor).
@@ -822,6 +828,9 @@ public:
     VkDeviceSize stagingBuffer2Size = 0;
 
 private:
+
+
+    void engineVersion();
 
     float FPSTarget = 0.0f;
     float frameTargetMS = 0.0f;

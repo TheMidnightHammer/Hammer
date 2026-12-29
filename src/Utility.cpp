@@ -6,6 +6,7 @@
 
 #include "../include/Hammer/Hammer.h"
 #include <iostream>
+#include <string>
 #include <vulkan/vulkan_core.h>
 
 using namespace std;
@@ -34,6 +35,14 @@ void Hammer::initWindow() {
     // glfwMakeContextCurrent(window) this is a opengl command and i was calling this in vulkan, yikks
 
     //setFPSTarget(FPSTarget);
+
+    engineVersion();
+}
+
+void Hammer::engineVersion() {
+    std::cout << "This app/game is using Hammer. The used version is: ";
+    std::cout << HAMMER_VERSION << "\n";
+    std::cout << "Happy Gaming (or working ;)\n";
 }
 
 void Hammer::framebufferResizeCallback(GLFWwindow* window, int width, int height) {
