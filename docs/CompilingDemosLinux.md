@@ -34,8 +34,7 @@ Change directory to the directory we just created above.
 cd build
 ```
 
-Now we will configure the build using cmake, in this case we will configure with the `Debug` flags, if you want you can change it to `Release`. The `Release`
-flag will tell the compiler to optimize this build by removing safety checks and skipping code which will never be run, and a bunch of other things.
+Now we will configure the build using cmake, in this case we will configure with the `Debug` flags, if you want you can change it to `Release`. The `Release` flag will tell the compiler to optimize this build by removing safety checks and skipping code which will never be ran, and a bunch of other things.
 
 Hammer also supports Vulkan validation layers, they give you much more detailed errors from the GPU (vulkan), but they are turned off by default.
 To enable them for a demo, add the option to the cmake step:
@@ -46,6 +45,11 @@ This is a compile-time feature: when enabled the Vulkan validation layer code is
 For more details see section 2.1 of Tutorial2d.md.
 ```
 cmake -DCMAKE_BUILD_TYPE=Debug ..
+```
+
+If you have any issues with Hammer's performance you can enable the debug flag with will show you some performance metrics of the engine. They can be enabled with the following argument to the cmake command.
+```
+-DENABLE_HAMMER_DEBUG=ON
 ```
 
 Now we build the demo using configuration we made previously. The command `nproc` returns the number of threads your CPU has.

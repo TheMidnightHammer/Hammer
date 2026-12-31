@@ -1,6 +1,6 @@
 # API notes for developers
 
-This file collects practical limitations, ownership rules, and integration notes for the Hammer engine. It is intentionally focused on behavior that is easy to miss from the header alone.
+This file collects practical limitations, ownership rules, and integration notes for the Hammer engine. It is intentionally focused on behavior that is easy to miss from the header alone. Before developing anything with Hammer reading this documentation is recommended.
 
 ## Lifecycle / ownership
 
@@ -27,12 +27,12 @@ This file collects practical limitations, ownership rules, and integration notes
 
 | Set | Binding | Type | C++ side | Shader side | Status |
 |-----|---------|------|----------|-------------|--------|
-| 0 | 0 | UBO | `getGlobalSetLayout()` | `layout(set=0, binding=0) uniform UniformBufferObject` | ✅ Used |
-| 1 | 0 | `sampler2D` | `getTextureSetLayout()` | `layout(set=1, binding=0) uniform sampler2D texSampler` | ✅ Used |
-| 2 | 0 | SSBO | `ssboLayout` | `layout(set=2, binding=0) readonly buffer LightBuffer` | ✅ Used |
-| 3 | 0 | SSBO | `ssboLayout` | `layout(set=3, binding=0) readonly buffer UserBuffer` | ⚠️ Optional (commented out in `frag.frag`) |
-| 4 | 0..N-1 | `sampler2D` | `pShadowPipeline->getSetLayout()` | `layout(set=4, binding=0..63) uniform sampler2D shadowMap*` | ✅ Used (when shadow pipeline attached) |
-| 4 | N | SSBO | — | `layout(set=4, binding=N) readonly buffer ShadowLightSpaceBuffer` | ✅ Used (when shadow pipeline attached) |
+| 0 | 0 | UBO | `getGlobalSetLayout()` | `layout(set=0, binding=0) uniform UniformBufferObject` | Used |
+| 1 | 0 | `sampler2D` | `getTextureSetLayout()` | `layout(set=1, binding=0) uniform sampler2D texSampler` | Used |
+| 2 | 0 | SSBO | `ssboLayout` | `layout(set=2, binding=0) readonly buffer LightBuffer` | Used |
+| 3 | 0 | SSBO | `ssboLayout` | `layout(set=3, binding=0) readonly buffer UserBuffer` | Optional (commented out in `frag.frag`) |
+| 4 | 0..N-1 | `sampler2D` | `pShadowPipeline->getSetLayout()` | `layout(set=4, binding=0..63) uniform sampler2D shadowMap*` | Used (when shadow pipeline attached) |
+| 4 | N | SSBO | — | `layout(set=4, binding=N) readonly buffer ShadowLightSpaceBuffer` | Used (when shadow pipeline attached) |
 
 - N = `HAMMER_MAX_SHADOW_MAPS` = **64** (defined in `Hammer.h`).
 - The same SSBO descriptor-set layout (`getSSBOSetLayout()`) is reused for sets 2 and 3.

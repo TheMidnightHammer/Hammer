@@ -3,15 +3,25 @@
 # LICENSE file in the root directory of this source tree.
 
 cmake_minimum_required(VERSION 3.10)
-
 project(voxel_Engine VERSION 2.0)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Vulkan validation layers are compiled in only when enabled.
 # Enable with: cmake -DENABLE_VULKAN_VALIDATION_LAYERS=ON ..
 option(ENABLE_VULKAN_VALIDATION_LAYERS "Enable Vulkan validation layers" OFF)
 
+# Debug mode only for Hammer, this should only be used for the Hammer *.cpp, NO DEPENDENCIES
+option(ENABLE_HAMMER_DEBUG "Enable Hammer debug mode" OFF)
+
+
 if(ENABLE_VULKAN_VALIDATION_LAYERS)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_VULKAN_VALIDATION_LAYERS")
+endif()
+
+if(ENABLE_HAMMER_DEBUG)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_HAMMER_DEBUG")
 endif()
 
 set(SOURCE_FILES
@@ -48,23 +58,18 @@ set(SOURCE_FILES
 )
 
 find_package(Vulkan REQUIRED)
-find_package(glm REQUIRED)
-
+find_package(glm CONFIG REQUIRED) # Standard for most package managers
 find_package(glfw3 REQUIRED)
-
-include_directories(
-    ${GLFW3_INCLUDE_DIRS}
-    ${GLM_INCLUDE_DIRS}
-)
 
 add_executable(${PROJECT_NAME} ${SOURCE_FILES})
 
 target_compile_definitions(voxel_Engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
 
 target_link_libraries(${PROJECT_NAME}
-    PRIVATE 
-    vulkan
+    PRIVATE
+    Vulkan::Vulkan
     glfw
+    glm::glm
 )
 
 if(WIN32 AND NOT MSVC)

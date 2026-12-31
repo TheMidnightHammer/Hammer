@@ -14,6 +14,9 @@ HammerModel::HammerModel(const std::string& path){
     std::string warn, err;
 
     std::string warn_and_err;
+#ifdef ENABLE_HAMMER_DEBUG
+    auto tinyObjStart = std::chrono::high_resolution_clock::now();
+#endif
     bool ret = tinyobj::LoadObj(
         &attrib,
         &shapes,
@@ -23,6 +26,11 @@ HammerModel::HammerModel(const std::string& path){
         nullptr,
         true
     );
+#ifdef ENABLE_HAMMER_DEBUG
+    auto tinyObjEnd = std::chrono::high_resolution_clock::now();
+    double tinyObjMs = std::chrono::duration<double, std::milli>(tinyObjEnd - tinyObjStart).count();
+    std::cout << "Hammer: tinyobjloader took " << tinyObjMs << " ms to load '" << path << "'" << std::endl;
+#endif
 
     if (!ret) {
         throw std::runtime_error("Hammer: Failed to load OBJ: " + warn_and_err);
@@ -30,6 +38,9 @@ HammerModel::HammerModel(const std::string& path){
 
     std::unordered_map<Vertex, uint32_t> uniqueVertices{};
 
+#ifdef ENABLE_HAMMER_DEBUG
+    auto loopStart = std::chrono::high_resolution_clock::now();
+#endif
     for (const auto& shape : shapes) {
         for (const auto& index : shape.mesh.indices) {
             Vertex vertex{};
@@ -72,4 +83,9 @@ HammerModel::HammerModel(const std::string& path){
             indexData.push_back(uniqueVertices[vertex]);
         }
     }
+#ifdef ENABLE_HAMMER_DEBUG
+    auto loopEnd = std::chrono::high_resolution_clock::now();
+    double loopMs = std::chrono::duration<double, std::milli>(loopEnd - loopStart).count();
+    std::cout << "HammerModel Debug: vertex processing loop took " << loopMs << " ms for '" << path << "'" << std::endl;
+#endif
 }

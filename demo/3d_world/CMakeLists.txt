@@ -1,5 +1,5 @@
 # Copyright (c) 2026 MidnightHammer-code
-# This source code is licensed under the GPL MIT license
+# This source code is licensed under the MIT license
 # LICENSE file in the root directory of this source tree.
 
 cmake_minimum_required(VERSION 3.10)
@@ -12,8 +12,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Enable with: cmake -DENABLE_VULKAN_VALIDATION_LAYERS=ON ..
 option(ENABLE_VULKAN_VALIDATION_LAYERS "Enable Vulkan validation layers" OFF)
 
+# Debug mode only for Hammer, this should only be used for the Hammer *.cpp, NO DEPENDENCIES
+option(ENABLE_HAMMER_DEBUG "Enable Hammer debug mode" OFF)
+
+
 if(ENABLE_VULKAN_VALIDATION_LAYERS)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_VULKAN_VALIDATION_LAYERS")
+endif()
+
+if(ENABLE_HAMMER_DEBUG)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_HAMMER_DEBUG")
 endif()
 
 set(SOURCE_FILES
@@ -68,7 +76,6 @@ if(WIN32 AND NOT MSVC)
     target_compile_options(${PROJECT_NAME} PRIVATE -Wall)
     target_link_libraries(${PROJECT_NAME} PRIVATE -static-libgcc -static-libstdc++)
     
-
     set_target_properties(${PROJECT_NAME} PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 

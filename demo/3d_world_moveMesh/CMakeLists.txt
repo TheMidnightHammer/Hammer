@@ -12,8 +12,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Enable with: cmake -DENABLE_VULKAN_VALIDATION_LAYERS=ON ..
 option(ENABLE_VULKAN_VALIDATION_LAYERS "Enable Vulkan validation layers" OFF)
 
+# Debug mode only for Hammer, this should only be used for the Hammer *.cpp, NO DEPENDENCIES
+option(ENABLE_HAMMER_DEBUG "Enable Hammer debug mode" OFF)
+
+
 if(ENABLE_VULKAN_VALIDATION_LAYERS)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_VULKAN_VALIDATION_LAYERS")
+endif()
+
+if(ENABLE_HAMMER_DEBUG)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_HAMMER_DEBUG")
 endif()
 
 set(SOURCE_FILES
@@ -50,13 +58,8 @@ set(SOURCE_FILES
 )
 
 find_package(Vulkan REQUIRED)
-find_package(glm CONFIG REQUIRED)
+find_package(glm CONFIG REQUIRED) # Standard for most package managers
 find_package(glfw3 REQUIRED)
-
-include_directories(
-    ${GLFW3_INCLUDE_DIRS}
-    ${GLM_INCLUDE_DIRS}
-)
 
 add_executable(${PROJECT_NAME} ${SOURCE_FILES})
 
