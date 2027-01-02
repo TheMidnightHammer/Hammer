@@ -199,7 +199,8 @@ A well-structured demo that exercises the engine's lighting and shadow system. I
 |---|---|---|
 | `3d_lighting` | **7/10** | Most complete demo, exercises shadows + SSBO, but has dead code and hard-coded light count |
 | `3d_world` | **6/10** | Generates 1000 cubes, basic rendering, correct structure |
-| `3d_model` | **6/10** | Simple OBJ loading demo, clean but minimal |
+| `3d_model_obj` | **6/10** | Simple OBJ loading demo, clean but minimal |
+| `3d_model_gltf` | **6/10** | Same demo loading a .glb/.gltf model (`HammerModelFormat::GLTF`), clean but minimal |
 | `3d_colliders` | **6/10** | Demonstrates gravity + collision, correct usage of `HammerRectCubeF` |
 | `3d_world_moveMesh` | **6/10** | Shows animated mesh transforms, correct usage |
 | `2d_world` | **5/10** | Shows ImGui integration, correct |

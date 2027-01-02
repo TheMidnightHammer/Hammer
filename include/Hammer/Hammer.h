@@ -354,12 +354,25 @@ namespace std {
     };
 }
 
+// File formats supported by HammerModel. Only these two are supported:
+//   OBJ  - Wavefront .obj (loaded with tinyobjloader)
+//   GLTF - Khronos glTF (loaded with cgltf); covers both the JSON .gltf
+//          container (with its external/data-URI buffers) and the binary
+//          .glb container, which are the same format in different packaging.
+enum class HammerModelFormat {
+    OBJ,
+    GLTF
+};
+
 class HammerModel {
 public:
     std::vector<Vertex> vertexData;
     std::vector<uint32_t> indexData;
 
-    HammerModel(const std::string& path);
+    // The second parameter must match the container of `path`: passing an
+    // .obj file with HammerModelFormat::GLTF (or vice versa) throws, as does
+    // any file that fails to parse/load in the requested format.
+    HammerModel(const std::string& path, HammerModelFormat format);
 };
 
 class HammerTexture {

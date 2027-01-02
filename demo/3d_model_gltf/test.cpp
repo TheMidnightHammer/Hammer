@@ -16,7 +16,7 @@ int main() {
         .isFullscreen = false,
         .windowWidth = 1000,
         .windowHeight = 1000,
-        .windowName = "Hammer",
+        .windowName = "Hammer - 3D Model (glTF)",
         .maxTextures = 1000, // what ever you want really
         .mouseLock = false,
         .cameraSpeed = 1.0f,
@@ -35,7 +35,10 @@ int main() {
     // Allocate pipeline with new
     HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, nullptr, nullptr);
 
-    HammerModel model("model/teapot.obj");
+    // HammerModelFormat::GLTF covers both containers: .glb (binary) and
+    // .gltf (JSON + its buffer files). model/model.glb is a placeholder cube;
+    // drop in a real model and point this path at it (adjusting the camera
+    HammerModel model("model/model.glb", HammerModelFormat::GLTF);
 
     // Allocate texture with new
     HammerTexture* dirtTexture = new HammerTexture(Engine, "textures/texture.png", HammerTextureFilter::Nearest);

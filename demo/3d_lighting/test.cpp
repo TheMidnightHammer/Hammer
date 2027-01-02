@@ -72,7 +72,7 @@ int main() {
     // pipeline's light SSBO is synced and bound automatically at set 2.
     HammerPipeline* mainPipeline = new HammerPipeline(Engine, vPath, fPath, false, true, nullptr, shadowPipeline);
 
-    HammerModel model("model/teapotFixed.obj");
+    HammerModel model("model/teapotFixed.obj", HammerModelFormat::OBJ);
 
     // Allocate textures
     HammerTexture* dirtTexture = new HammerTexture(Engine, "textures/texture.png", HammerTextureFilter::Nearest);

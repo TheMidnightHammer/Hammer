@@ -36,7 +36,7 @@ Simple collision detection: simple but useful
 
 Unlimited textures: many old engines had a hard limit of how many textures you could use, Hammer does not have any
 
-Model loading (.obj only): makes it easier to load complex models
+Model loading (.obj and .gltf): makes it easier to load complex models
 
 Blazing fast text rendering: using stb_truetype.h and creating a texture of the text
 
