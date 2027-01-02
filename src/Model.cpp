@@ -316,6 +316,9 @@ void loadGltfModel(const std::string& path,
             }
         };
 
+#ifdef ENABLE_HAMMER_DEBUG
+    auto loopStart = std::chrono::high_resolution_clock::now();
+#endif
     for (cgltf_size s = 0; s < data->scenes_count; ++s) {
         for (cgltf_size n = 0; n < data->scenes[s].nodes_count; ++n) {
             processNode(data->scenes[s].nodes[n], glm::mat4(1.0f));
@@ -330,6 +333,11 @@ void loadGltfModel(const std::string& path,
     if (vertexData.empty() || indexData.empty()) {
         throw std::runtime_error("Hammer: No triangle geometry found in glTF '" + path + "'");
     }
+#ifdef ENABLE_HAMMER_DEBUG
+    auto loopEnd = std::chrono::high_resolution_clock::now();
+    double loopMs = std::chrono::duration<double, std::milli>(loopEnd - loopStart).count();
+    std::cout << "HammerModel Debug: vertex processing loop took " << loopMs << " ms for '" << path << "'" << std::endl;
+#endif
 }
 
 } // namespace
